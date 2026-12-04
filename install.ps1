@@ -15,20 +15,33 @@ function Write-Ok   { Write-Host "   $args" -ForegroundColor Green }
 function Write-Warn { Write-Host "   $args" -ForegroundColor Yellow }
 function Write-Fail { Write-Host "   $args" -ForegroundColor Red }
 
+# ── Find Python executable ──────────────────────────────────────────────────────
+
+function Find-Python {
+    foreach ($cmd in @("python3", "python")) {
+        if (Get-Command $cmd -ErrorAction SilentlyContinue) {
+            $ver = & $cmd --version 2>$null
+            if ($ver -match "Python \d") {
+                return $cmd
+            }
+        }
+    }
+    return $null
+}
+
 # ── Dependencies ──────────────────────────────────────────────────────────────
 
 Write-Step "Checking Python"
-try {
-    $py = &(python3 --version 2>$null)
-    if ($py -match "Python \d") {
-        Write-Ok "Python found: $py"
-    } else { throw "no python" }
-} catch {
+$PyCmd = Find-Python
+if ($PyCmd) {
+    Write-Ok "Python found: $PyCmd"
+} else {
     Write-Warn "Python not found — installing via winget ..."
     winget install --id Python.Python.3.12 --silent --accept-package-agreements --accept-source-agreements | Out-Null
     $env:PATH = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";" +
                 [System.Environment]::GetEnvironmentVariable("Path", "User")
-    if (-not ((& python3 --version 2>$null) -match "Python \d")) {
+    $PyCmd = Find-Python
+    if (-not $PyCmd) {
         Write-Fail "Failed to install Python. Install manually from https://python.org."
     }
 }
@@ -46,10 +59,10 @@ if (Get-Command node -ErrorAction SilentlyContinue) {
     }
 }
 
-# ── Clone or update the repository ────────────────────────────────────────────
+# ── Clone or update the repository ──────────────────────────────────────────────
 
-Write-Step "Fetching blitz-cli source"
-$Tmp = Join-Path $env:TEMP "blitz-cli-src"
+Write-Step "Fetching blitz-unlock source"
+$Tmp = Join-Path $env:TEMP "blitz-unlock-src"
 if (Test-Path $Tmp) { Remove-Item $Tmp -Recurse -Force }
 try {
     git clone --depth 1 "$Repo" $Tmp | Out-Null
@@ -57,12 +70,28 @@ try {
     Write-Fail "Failed to clone $Repo. Check the repository URL and your network."
 }
 
-# ── Install blitz-cli as a Python package ─────────────────────────────────────
+# ── Install blitz-unlock as a Python package ────────────────────────────────────
 
-Write-Step "Installing blitz-cli Python package"
-& python3 -m pip install --upgrade pip | Out-Null
-& python3 -m pip install "$Tmp" | Out-Null
-Write-Ok "blitz-cli installed"
+Write-Step "Installing blitz-unlock Python package"
+& $PyCmd -m pip install --upgrade pip | Out-Null
+& $PyCmd -m pip install --user "$Tmp" | Out-Null
+Write-Ok "blitz-unlock installed"
+
+# Add user Scripts directory to PATH so the `blitz` console script works.
+$userScripts = Join-Path ([System.Environment]::GetFolderPath("UserProfile")) "AppData\Local\Python\pythoncore-3.14-64\Scripts"
+# Generic: find the Python user Scripts dir
+$pyVer = & $PyCmd --version 2>$null
+if ($pyVer -match "Python (\d+)\.(\d+)") {
+    $major = $Matches[1]
+    $minor = $Matches[2]
+    $candidate = Join-Path ([System.Environment]::GetFolderPath("UserProfile")) "AppData\Local\Python\pythoncore-$major.$minor-64\Scripts"
+    if (Test-Path $candidate) { $userScripts = $candidate }
+}
+if (Test-Path $userScripts) {
+    $env:PATH = "$userScripts;$env:PATH"
+    [System.Environment]::SetEnvironmentVariable("Path", "$userScripts;$([System.Environment]::GetEnvironmentVariable("Path", "User"))", "User")
+    Write-Ok "Added $userScripts to PATH"
+}
 
 # ── Run ───────────────────────────────────────────────────────────────────────
 
