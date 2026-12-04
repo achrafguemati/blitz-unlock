@@ -5,7 +5,7 @@
 # Installs blitz-unlock as a Python package and runs it against your Blitz install.
 set -euo pipefail
 
-INSTALL_DIR="$HOME/.blitz-cli"
+INSTALL_DIR="$HOME/.blitz-unlock"
 REPO="${BLITZ_CLI_REPO:-https://github.com/achrafguemati/blitz-unlock.git}"
 
 step() { echo; echo ">> $*"; }
@@ -54,18 +54,18 @@ else
 fi
 
 # ── Clone or update the repository ────────────────────────────────────────────
-step "Fetching blitz-cli source"
+step "Fetching blitz-unlock source"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-git clone --depth 1 "$REPO" "$TMP/blitz-cli" 2>/dev/null || {
+git clone --depth 1 "$REPO" "$TMP/blitz-unlock" 2>/dev/null || {
     fail "Failed to clone $REPO. Check the repository URL and your network."
 }
 
-# ── Install blitz-cli as a Python package ─────────────────────────────────────
-step "Installing blitz-cli Python package"
+# ── Install blitz-unlock as a Python package ─────────────────────────────────────
+step "Installing blitz-unlock Python package"
 "$PYTHON_CMD" -m pip install --upgrade pip >/dev/null 2>&1 || true
-"$PYTHON_CMD" -m pip install --user "$TMP/blitz-cli"
+"$PYTHON_CMD" -m pip install --user "$TMP/blitz-unlock"
 
 # Ensure user scripts dir is on PATH for the blitz console script.
 USER_BIN="$HOME/.local/bin"
@@ -74,7 +74,7 @@ case ":$PATH:" in
     *) export PATH="$USER_BIN:$PATH" ;;
 esac
 
-ok "blitz-cli installed"
+ok "blitz-unlock installed"
 
 # ── Run ───────────────────────────────────────────────────────────────────────
 step "Patching Blitz"
