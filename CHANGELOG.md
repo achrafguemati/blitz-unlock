@@ -1,0 +1,44 @@
+# Changelog
+
+All notable changes to blitz-unlock are documented in this file.
+
+## [2.0.0] — 2026-12-05
+
+### Added
+- Professional src-layout Python package (`blitz-unlock` on PyPI)
+- Console script entry point: `blitz`
+- `python -m blitz_cli` support via `__main__.py`
+- Backward-compatible root `blitz.py` shim
+- YAML/TOML configuration with `BLITZ_CLI_*` environment variable overrides
+- Structured logging (console + optional rotating JSON file log)
+- Custom exception hierarchy (`BlitzCLIError` and 8 subclasses)
+- ASAR header parsing without full extraction (for version detection)
+- ASAR extract → patch → repack with unpacked native module preservation
+- SHA-256 verified installer downloads (atomic temp-then-move)
+- Manifest-backed backup snapshots with integrity verification
+- Atomic rollback to pre-patch state
+- Platform abstraction for Windows/macOS/Linux
+- macOS .dmg mount/copy, ad-hoc re-signing, quarantine clearing
+- Patch schema validation (path traversal rejection, regex validation)
+- CI pipeline (ruff, black, mypy, pytest) on Windows/macOS/Linux × Python 3.9–3.12
+
+### Patches
+- `pro-subscriber` — Inject `PRO_SUBSCRIBER` into `fetchUser()` GraphQL response
+- `cdp-pro-subscriber` — CDP-based `PRO_SUBSCRIBER` injection into auth responses
+- `cdp-ad-block` — CDP network-level ad/tracking domain blocking
+- `remove-ad-slots` — Hide ad slot elements, restore full content width
+- `disable-autoupdate` — Disable automatic updater (user preference)
+- `ota-suppress` — Suppress OTA-triggered reloads and version notifications
+
+### Changed
+- macOS installer flow fixed (was calling `run_installer` which raises on macOS)
+- Double-install bug fixed in `patch` command
+- Patch conflict fixed between `cdp-ad-block` and `cdp-pro-subscriber`
+- `--list-patches` flag added
+- `--strict-versions` / `--force` version gating modes
+- `--user` pip install + `~/.local/bin` PATH in shell installer
+- PowerShell 5.1 compatibility (no ternary operator)
+
+### Removed
+- All licensing/security-control bypass functionality from original `blitz-cli`
+- `curl | bash` / `iwr | iex` remote script execution

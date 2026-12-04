@@ -1,0 +1,509 @@
+"""Command-line interface for blitz-cli.
+
+Provides the ``blitz`` entry point with subcommands:
+  blitz              download, install, and patch Blitz
+  blitz install      download and install Blitz (no patching)
+  blitz patch        patch an existing Blitz installation
+  blitz patch <file> install from a local file, then patch
+  blitz update       update blitz-cli itself
+  blitz rollback     roll back to the last backup snapshot
+  blitz status       show installation and version status
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import tempfile
+from pathlib import Path
+from typing import List, Optional
+
+from .asar import (
+    derive_unpack_glob,
+    extract_asar,
+    parse_asar_header,
+    repack_asar,
+    require_node_tools,
+)
+from .backup import BackupManager
+from .config import BlitzCLIConfig, load_config
+from .exceptions import BlitzCLIError
+from .hashes import sha256_file
+from .installer import (
+    download_installer,
+    get_installer_url,
+    install_blitz,
+    wait_for_asar,
+)
+from .logging import get_logger, setup_logging
+from .macos_installer import install_macos_dmg, resign_macos_app
+from .patch_engine import apply_all_patches, load_patches
+from .platform import (
+    BlitzPlatformPaths,
+    PlatformInfo,
+    kill_blitz_processes,
+    resolve_platform_paths,
+)
+from .version import BlitzVersion, is_version_supported, read_blitz_version
+
+logger = get_logger()
+
+# Blitz versions known to be compatible with the included patches.
+SUPPORTED_BLITZ_VERSIONS = ["1.4.2", "1.4.3"]
+
+# Files to back up before patching.
+BACKUP_FILES_RELATIVE = [
+    "resources/app.asar",
+    "resources/binaries/index.node",
+    "resources/binaries/blitz_core.node",
+]
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="blitz",
+        description="Customization tool for the Blitz desktop client.",
+    )
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=None,
+        help="Path to a YAML/TOML configuration file",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Show what would be done without making changes",
+    )
+    parser.add_argument(
+        "--verbose",
+        action="store_true",
+        help="Enable debug logging",
+    )
+    parser.add_argument(
+        "--no-backup",
+        action="store_true",
+        help="Skip creating a backup before patching",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Patch even if the Blitz version is not in the supported list",
+    )
+    parser.add_argument(
+        "--strict-versions",
+        action="store_true",
+        help="Abort if Blitz version is not in the supported list (default: warn and continue)",
+    )
+    parser.add_argument(
+        "--list-patches",
+        action="store_true",
+        help="List available patches and exit",
+    )
+    parser.add_argument(
+        "command",
+        nargs="?",
+        choices=(
+            "install",
+            "patch",
+            "update",
+            "rollback",
+            "status",
+        ),
+        help="Command to run",
+    )
+    parser.add_argument(
+        "installer",
+        nargs="?",
+        type=Path,
+        default=None,
+        help="Path to a local Blitz installer (for 'patch' command)",
+    )
+    return parser
+
+
+def resolve_config(argv: List[str]) -> BlitzCLIConfig:
+    """Parse CLI flags that affect config and load configuration."""
+    # Quick parse of known flags before full parsing.
+    config_path = None
+    dry_run = False
+    verbose = False
+    no_backup = False
+    force = False
+    strict_versions = False
+    args = list(argv)
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--config" and i + 1 < len(args):
+            config_path = Path(args[i + 1])
+            i += 2
+        elif a == "--dry-run":
+            dry_run = True
+            i += 1
+        elif a == "--verbose":
+            verbose = True
+            i += 1
+        elif a == "--no-backup":
+            no_backup = True
+            i += 1
+        elif a == "--force":
+            force = True
+            i += 1
+        elif a == "--strict-versions":
+            strict_versions = True
+            i += 1
+        elif a == "--list-patches":
+            i += 1
+        else:
+            i += 1
+
+    config = load_config(config_path)
+    if dry_run:
+        config.dry_run = True
+    if verbose:
+        config.verbose = True
+    if no_backup:
+        config.no_backup = True
+    if force:
+        config.force = True
+    if strict_versions:
+        config.strict_versions = True
+    return config
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    """Entry point for the ``blitz`` console script.
+
+    Returns:
+        Process exit code (0 = success, non-zero = failure).
+    """
+    if argv is None:
+        argv = sys.argv[1:]
+
+    parser = build_arg_parser()
+    args = parser.parse_args(argv)
+
+    config = resolve_config(argv)
+    setup_logging(
+        level=10 if config.verbose else 20,
+        log_file=None,
+    )
+
+    try:
+        # --list-patches works with or without a command.
+        if args.list_patches:
+            patches_dir = Path(__file__).resolve().parent / "patches"
+            patches = load_patches(patches_dir)
+            print("Available patches:")
+            for p in patches:
+                print(f"  {p.name:30s} priority={p.priority:3d}  {p.description}")
+            return 0
+
+        if args.command is None:
+            # Default: full download + install + patch.
+            return run_full_flow(config, args.installer)
+        if args.command == "install":
+            return run_install_only(config, args.installer)
+        if args.command == "patch":
+            return run_patch_only(config, args.installer)
+        if args.command == "update":
+            return run_self_update(config)
+        if args.command == "rollback":
+            return run_rollback(config)
+        if args.command == "status":
+            return run_status(config)
+        parser.error(f"Unknown command: {args.command}")
+    except BlitzCLIError as exc:
+        logger.error("Error: %s", exc)
+        if exc.detail:
+            logger.error("Detail: %s", exc.detail)
+        return 1
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Unexpected error: %s", exc)
+        if config.verbose:
+            logger.exception("Full traceback:")
+        return 1
+
+
+# ── Command flows ──────────────────────────────────────────────────────────
+
+
+def run_full_flow(config: BlitzCLIConfig, installer: Optional[Path]) -> int:
+    """Download, install, and patch Blitz (default command)."""
+    info = PlatformInfo.detect()
+    paths = resolve_platform_paths(info)
+
+    logger.info("Platform: %s (%s)", info.system, info.machine)
+    logger.info("Blitz install dir: %s", paths.app_dir)
+
+    if installer is None:
+        url = get_installer_url(info)
+        installer_path = download_installer(url, config)
+    else:
+        installer_path = installer
+
+    if info.system == "Darwin":
+        # macOS .dmg cannot be executed directly — mount and copy instead.
+        install_macos_dmg(installer_path, paths.app_dir)
+        wait_for_asar(paths)
+        resign_macos_app(paths.app_dir)
+    else:
+        install_blitz(installer_path, info, config)
+        wait_for_asar(paths)
+
+    return run_patch_on_installed(config, paths, info)
+
+
+def run_install_only(config: BlitzCLIConfig, installer: Optional[Path]) -> int:
+    """Download and install Blitz without patching."""
+    info = PlatformInfo.detect()
+    paths = resolve_platform_paths(info)
+
+    if installer is None:
+        url = get_installer_url(info)
+        installer_path = download_installer(url, config)
+    else:
+        installer_path = installer
+
+    if info.system == "Darwin":
+        install_macos_dmg(installer_path, paths.app_dir)
+        wait_for_asar(paths)
+        resign_macos_app(paths.app_dir)
+    else:
+        install_blitz(installer_path, info, config)
+        wait_for_asar(paths)
+
+    logger.info("Blitz installed (no patching).")
+    return 0
+
+
+def run_patch_only(config: BlitzCLIConfig, installer: Optional[Path]) -> int:
+    """Patch an existing Blitz installation, optionally reinstalling first."""
+    info = PlatformInfo.detect()
+    paths = resolve_platform_paths(info)
+
+    if not paths.app_dir.exists():
+        logger.error("Blitz is not installed at %s", paths.app_dir)
+        if installer is not None:
+            logger.info("Installer provided — installing Blitz first ...")
+            if info.system == "Darwin":
+                install_macos_dmg(installer, paths.app_dir)
+                resign_macos_app(paths.app_dir)
+            else:
+                install_blitz(installer, info, config)
+            wait_for_asar(paths)
+        else:
+            logger.error("Provide an installer path: blitz patch <installer>")
+            return 1
+    elif installer is not None:
+        # Blitz already installed but user provided an installer — reinstall.
+        if info.system == "Darwin":
+            install_macos_dmg(installer, paths.app_dir)
+            resign_macos_app(paths.app_dir)
+        else:
+            install_blitz(installer, info, config)
+        wait_for_asar(paths)
+
+    return run_patch_on_installed(config, paths, info)
+
+
+def run_patch_on_installed(
+    config: BlitzCLIConfig,
+    paths: BlitzPlatformPaths,
+    info: PlatformInfo,
+) -> int:
+    """Core patching logic against an installed Blitz."""
+    # Version detection.
+    version: Optional[BlitzVersion] = None
+    if paths.asar.exists():
+        try:
+            version = read_blitz_version(paths.asar)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Could not detect Blitz version: %s", exc)
+    if version:
+        logger.info("Detected Blitz version: %s", version)
+    else:
+        logger.warning("Could not detect Blitz version")
+
+    if not is_version_supported(version, SUPPORTED_BLITZ_VERSIONS):
+        if config.strict_versions:
+            logger.error(
+                "Blitz version %s is not in the supported list: %s",
+                version or "unknown",
+                ", ".join(SUPPORTED_BLITZ_VERSIONS),
+            )
+            logger.error("Disable --strict-versions to patch anyway.")
+            return 1
+        if config.force:
+            logger.info(
+                "Skipping version check (--force) on Blitz version %s",
+                version or "unknown",
+            )
+        else:
+            logger.warning(
+                "Blitz version %s is not in the supported list: %s — patching anyway. "
+                "Patches may not apply cleanly on this build.",
+                version or "unknown",
+                ", ".join(SUPPORTED_BLITZ_VERSIONS),
+            )
+
+    # Kill running Blitz processes.
+    kill_blitz_processes(info)
+
+    # Backup.
+    backup_dir = paths.app_dir.parent / ".blitz-cli-backups"
+    backup_mgr = BackupManager(backup_dir)
+    if not config.no_backup:
+        files_to_backup = [getattr(paths, a) for a in BACKUP_FILES_RELATIVE]
+        files_to_backup = [f for f in files_to_backup if f.exists()]
+        if files_to_backup:
+            backup_mgr.create_snapshot(
+                files_to_backup,
+                blitz_version=str(version) if version else None,
+                platform=f"{info.system} {info.machine}",
+                snapshot_name="latest",
+                base_dir=paths.app_dir,
+            )
+
+    # Load patches.
+    patches_dir = Path(__file__).resolve().parent.parent / "patches"
+    # In a source checkout, patches live next to blitz.py originally.
+    # For installed package, look alongside the package.
+    if not patches_dir.exists():
+        patches_dir = Path(__file__).resolve().parent / "patches"
+    patches = load_patches(patches_dir)
+
+    # Filter by enabled/disabled config.
+    if config.enabled_patches:
+        patches = [p for p in patches if p.name in config.enabled_patches]
+    if config.disabled_patches:
+        patches = [p for p in patches if p.name not in config.disabled_patches]
+
+    if not patches:
+        logger.info("No patches enabled — skipping source patching.")
+    else:
+        # Extract, patch, repack ASAR.
+        node_path, npm_path, npx_path = require_node_tools()
+
+        _restore_orig_asar(paths)
+
+        all_files, unpacked = parse_asar_header(paths.asar)
+        unpack_glob = derive_unpack_glob(all_files, unpacked)
+
+        with tempfile.TemporaryDirectory(prefix="blitz-asar-") as tmp:
+            src_dir = Path(tmp) / "asar-src"
+            extract_asar(paths.asar, src_dir, node_path, npx_path)
+
+            apply_all_patches(src_dir, patches)
+
+            repack_asar(
+                src_dir,
+                paths.asar,
+                unpack_glob,
+                node_path,
+                npm_path,
+                preserve_unpacked=True,
+            )
+
+    logger.info("Patching complete.")
+    return 0
+
+
+def _restore_orig_asar(paths: BlitzPlatformPaths) -> None:
+    """Restore app.asar from the pristine backup if available.
+
+    Verifies the .orig backup against its expected size before restoring,
+    so a corrupted or previously-patched backup is not used.
+    """
+    import shutil
+
+    if paths.orig_asar.exists():
+        try:
+            orig_hash = sha256_file(paths.orig_asar)
+            current_hash = sha256_file(paths.asar)
+            if orig_hash == current_hash:
+                logger.info("app.asar already matches pristine backup — skipping restore")
+                return
+        except OSError:
+            pass
+        shutil.copy2(paths.orig_asar, paths.asar)
+        logger.info("Restored app.asar from pristine backup")
+    else:
+        # Save current as pristine for future idempotent runs.
+        shutil.copy2(paths.asar, paths.orig_asar)
+        logger.info("Saved pristine app.asar backup")
+
+
+def run_self_update(config: BlitzCLIConfig) -> int:
+    """Update blitz-cli itself from GitHub (placeholder — needs signed releases)."""
+    logger.warning(
+        "Self-update is disabled in this release. "
+        "Reinstall blitz-cli from the official source to update.",
+    )
+    logger.info("Current version: 2.0.0")
+    return 0
+
+
+def run_rollback(config: BlitzCLIConfig) -> int:
+    """Roll back Blitz to the last backup snapshot."""
+    info = PlatformInfo.detect()
+    paths = resolve_platform_paths(info)
+
+    backup_dir = paths.app_dir.parent / ".blitz-cli-backups"
+    backup_mgr = BackupManager(backup_dir)
+
+    snapshots = backup_mgr.list_snapshots()
+    if not snapshots:
+        logger.error("No backup snapshots found in %s", backup_dir)
+        return 1
+
+    snapshot = "latest"
+    if snapshot not in snapshots:
+        logger.error("'latest' snapshot not found")
+        return 1
+
+    # Verify before rollback.
+    changed = backup_mgr.verify_snapshot(snapshot)
+    if changed:
+        logger.error("Backup snapshot integrity check failed: %s", ", ".join(changed))
+        return 1
+
+    # Kill Blitz before restoring files.
+    kill_blitz_processes(info)
+
+    # Restore files.
+    backup_mgr.rollback(snapshot_name=snapshot, target_dir=paths.app_dir, verify_first=False)
+    logger.info("Rollback complete. Relaunch Blitz to use the restored files.")
+    return 0
+
+
+def run_status(config: BlitzCLIConfig) -> int:
+    """Show installation and version status."""
+    info = PlatformInfo.detect()
+    paths = resolve_platform_paths(info)
+
+    print(f"Platform: {info.system} ({info.machine})")
+    print(f"Blitz install dir: {paths.app_dir}")
+    print(f"Blitz installed: {paths.app_dir.exists()}")
+    print(f"app.asar exists: {paths.asar.exists()}")
+
+    if paths.asar.exists():
+        try:
+            version = read_blitz_version(paths.asar)
+            print(f"Blitz version: {version or 'unknown'}")
+        except Exception as exc:  # noqa: BLE001
+            print(f"Blitz version: error reading ({exc})")
+
+    backup_dir = paths.app_dir.parent / ".blitz-cli-backups"
+    if backup_dir.exists():
+        snapshots = BackupManager(backup_dir).list_snapshots()
+        print(f"Backup snapshots: {', '.join(snapshots) if snapshots else 'none'}")
+    else:
+        print("Backup snapshots: none")
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

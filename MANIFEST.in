@@ -1,0 +1,11 @@
+include LICENSE
+include README.md
+include CHANGELOG.md
+include requirements.txt
+include requirements-dev.txt
+include pyproject.toml
+include install.sh
+include install.ps1
+include install.bat
+include blitz.py
+graft src/blitz_cli/patches

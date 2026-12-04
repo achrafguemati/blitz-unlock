@@ -1,0 +1,8 @@
+{
+  "priority": 6,
+  "file": "src/ota.js",
+  "description": "Suppress OTA-triggered web app reload and version notification. Prevents post-game refreshes that can cause logout; purely a user-preference patch.",
+  "type": "insert_after_regex",
+  "pattern": "if \\(version === app\\.getVersion\\(\\) \\|\\| !windows\\.client\\) return;",
+  "insert": "\n    await write(\"currentOTAVersion\", version);\n    return;"
+  }

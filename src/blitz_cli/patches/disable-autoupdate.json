@@ -1,0 +1,8 @@
+{
+  "priority": 8,
+  "file": "src/autoUpdater/utils.js",
+  "description": "Disable the automatic updater by overriding isUpdaterActive to return false. This is a user preference to avoid unexpected updates; it does not modify Blitz's update server or authentication.",
+  "type": "replace",
+  "find": "function prepareUpdater(autoUpdater) {\n  const channel = getChannel();\n  if (!channel) return;",
+  "replace": "function prepareUpdater(autoUpdater) {\n  autoUpdater.isUpdaterActive = () => false;\n  const channel = getChannel();\n  if (!channel) return;"
+  }
