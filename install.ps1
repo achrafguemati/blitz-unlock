@@ -1,4 +1,4 @@
-# Blitz CLI Installer — Windows (PowerShell)
+# Blitz Unlock Installer — Windows (PowerShell)
 # Run with: iwr -useb https://raw.githubusercontent.com/achrafguemati/blitz-unlock/main/install.ps1 | iex
 #
 # Installs blitz-unlock as a Python package and runs it against your Blitz install.
@@ -83,11 +83,13 @@ $userScripts = $null
 if ($pyVer -match "Python (\d+)\.(\d+)") {
     $major = $Matches[1]
     $minor = $Matches[2]
+    $profile = [System.Environment]::GetFolderPath("UserProfile")
+    $local   = $env:LOCALAPPDATA
     $candidates = @(
-        Join-Path $env:LOCALAPPDATA "Python\Python$major$minor\Scripts",
-        Join-Path $env:LOCALAPPDATA "Programs\Python\Python$major$minor\Scripts",
-        Join-Path ([System.Environment]::GetFolderPath("UserProfile")) "AppData\Local\Python\pythoncore-$major.$minor-64\Scripts",
-        Join-Path ([System.Environment]::GetFolderPath("UserProfile")) "AppData\Roaming\Python\Python$major\Scripts",
+        Join-Path $local "Python\Python$major$minor\Scripts",
+        Join-Path $local "Programs\Python\Python$major$minor\Scripts",
+        Join-Path $profile "AppData\Local\Python\pythoncore-$major.$minor-64\Scripts",
+        Join-Path $profile "AppData\Roaming\Python\Python$major\Scripts",
     )
     foreach ($c in $candidates) {
         if (Test-Path $c) { $userScripts = $c; break }
