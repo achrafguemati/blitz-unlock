@@ -2,6 +2,25 @@
 
 All notable changes to blitz-unlock are documented in this file.
 
+## [2.3.0] — 2026-12-05
+
+### Added
+- `blitz upgrade` (also used by the default `blitz` command) accepts Blitz
+  updates from a patched or unpatched install. It installs the latest published
+  build first, then attempts to patch it.
+- Patching is retried once after a failure. If both attempts fail — or the new
+  build is not supported — the pristine files are restored and the updated
+  Blitz is left running normally without patches.
+- A failed Blitz installer is retried once. If it still fails, a `pre-update`
+  snapshot restores the previous files and leaves the install unpatched.
+- The update panel now suggests `blitz upgrade` for a supported new Blitz build
+  and `blitz patch` (without `--force`) for repatching.
+
+### Changed
+- `blitz upgrade` and `blitz patch` never recommend bypassing the version gate
+  for an unsupported build.
+- Patch version bumped to 2.3.0.
+
 ## [2.2.0] — 2026-12-05
 
 ### Added

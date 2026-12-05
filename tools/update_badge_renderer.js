@@ -9,7 +9,8 @@
       "https://github.com/achrafguemati/blitz-unlock/releases/latest";
     var DOWNLOAD_URL = "https://blitz.gg/download";
     var BANNER_KEY = "$blitz:unlock:banner-dismissed";
-    var REPATCH_COMMAND = "blitz patch --force";
+    var REPATCH_COMMAND = "blitz patch";
+    var UPGRADE_COMMAND = "blitz upgrade";
     // Main listens for this console message and refreshes immediately.
     // The renderer itself never performs network requests.
     var CHECK_SIGNAL = "blitz-unlock:check";
@@ -191,9 +192,11 @@
               "Patch " + pv + " supports this build. Update Blitz, then repatch.",
             banner: true,
             hint:
-              "Blitz auto-update is disabled. Download and install Blitz " +
+              "Blitz auto-update is disabled. Run " +
+              UPGRADE_COMMAND +
+              " below: it installs Blitz " +
               latest +
-              ", then run the repatch command below. This patch supports the new build.",
+              ", then repatches. If patching fails, Blitz stays on the new build and runs normally without patches.",
           };
         }
         return {
@@ -213,7 +216,11 @@
             latest +
             " is newer than the patch supports. Stay on Blitz " +
             installed +
-            "; a patch update will appear here when it is ready.",
+            " for patches, or run " +
+            UPGRADE_COMMAND +
+            " to install " +
+            latest +
+            " unpatched. A patch update will appear here when it is ready.",
         };
       }
 
@@ -693,10 +700,14 @@
         )
       );
 
+      var isBlitzUpdate =
+        info.key.indexOf("blitz-ready:") === 0 ||
+        info.key.indexOf("blitz-wait:") === 0;
+      var commandText = isBlitzUpdate ? UPGRADE_COMMAND : REPATCH_COMMAND;
       var command = make(
         "div",
         "margin-top:10px;padding:10px 12px;border-radius:8px;background:#0a0c10;border:1px solid #232833;font:600 12px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;color:#cfe3ff;overflow:auto;white-space:nowrap;",
-        REPATCH_COMMAND
+        commandText
       );
       body.appendChild(command);
 
@@ -707,11 +718,11 @@
       var copyBtn = make(
         "button",
         "flex:1 1 150px;height:34px;border-radius:8px;border:1px solid #2f6fed;background:#2f6fed;color:#fff;font:600 12px Inter,system-ui,sans-serif;cursor:pointer;",
-        "Copy repatch command"
+        isBlitzUpdate ? "Copy safe update command" : "Copy repatch command"
       );
       copyBtn.type = "button";
       copyBtn.addEventListener("click", function () {
-        copyText(REPATCH_COMMAND, copyBtn);
+        copyText(commandText, copyBtn);
       });
       actions.appendChild(copyBtn);
 

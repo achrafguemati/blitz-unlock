@@ -61,7 +61,8 @@ run `blitz` against your Blitz installation.
 ## Usage
 
 ```
-blitz                        download, install, and patch Blitz
+blitz                        safe update: install latest, patch twice, fall back to normal
+blitz upgrade                same as above; accepts updates from a patched install
 blitz install                download and install Blitz (no patching)
 blitz patch                  patch an existing Blitz installation
 blitz patch <installer>      install from a local file, then patch
@@ -135,11 +136,17 @@ patch cannot find its anchor, the run aborts **before** the live `app.asar` is
 replaced. Blitz keeps its normal, unpatched files.
 
 Run `blitz status` to check your installed version. Unsupported or unreadable
-versions are rejected by default before anything is changed, so a new build such
-as 3.0.37 keeps running normally until a patch release supports it. `--force`
-tries the patches anyway, but still aborts and rolls back on the first failed
-anchor. `--strict-versions` is accepted for compatibility; strict rejection is
-now the default.
+versions are rejected by default before anything is changed. `--force` tries the
+patches anyway, but still aborts and rolls back on the first failed anchor.
+`--strict-versions` is accepted for compatibility; strict rejection is now the
+default.
+
+`blitz upgrade` (and running `blitz` with no command) installs the latest
+published Blitz build even when it is not supported yet. It then tries to patch
+the new build twice. If both attempts fail — or the build is unsupported — the
+new Blitz is left in its normal, unpatched state so it still launches. A patched
+install can therefore accept any Blitz update without getting stuck; you simply
+keep the Premium/privacy patches only when they apply cleanly.
 
 ## Update indicator
 
@@ -159,7 +166,7 @@ The indicator compares three values:
 | Up to date | green dot | The running Blitz build is supported and no newer build is published. |
 | Blitz update ready | orange banner | A newer Blitz build is out **and** the installed patch supports it. Update Blitz, then repatch. |
 | Blitz update, patch pending | red banner | A newer Blitz build exists, but this patch has not been verified against it yet. Stay on the current build. |
-| Patch update available | orange banner | A newer blitz-unlock release is published. Run `blitz patch --force` after updating the package. |
+| Patch update available | orange banner | A newer blitz-unlock release is published. Run `blitz patch` after updating the package. |
 | Unknown | grey dot | The manifest or feed could not be reached; the check retries automatically. |
 
 Click the shield (or **Details** in the banner) to see the installed and latest
@@ -172,10 +179,13 @@ If Blitz 3.0.37 is published, the panel reports it immediately:
 - **Patch supports 3.0.37:** an orange "Blitz 3.0.37 available" state and a
   **Download Blitz 3.0.37** button. That button only opens the official
   blitz.gg download page in your browser; nothing is downloaded, installed, or
-  repatched automatically. Install the build, then run `blitz patch --force`.
+  repatched automatically. The panel also shows the `blitz upgrade` command:
+  it installs the new build and repatches it. If patching fails twice, the new
+  build stays installed and runs normally without patches.
 - **Patch does not support 3.0.37 yet:** a red "Blitz 3.0.37 - patch pending"
-  state with no download button. Stay on the current build until a patch release
-  lists 3.0.37 as supported.
+  state with no download button. You can stay on the current build until a patch
+  release lists 3.0.37 as supported, or run `blitz upgrade` to move to 3.0.37
+  unpatched if you prefer the newer client.
 
 The check runs on launch, at most once every six hours while Blitz is open, and
 whenever you press **Check now**. It sends no account, machine, or usage data:
@@ -234,13 +244,13 @@ endpoints, account-level analytics and any future integrity check still run on
 Blitz's side. If a ban matters to you, use a disposable account. No client patch
 can guarantee undetectability.
 
-Updating Blitz is also intentionally disabled: a new build can change the
-source anchors and the native verifier layout. Unsupported builds are refused
-by default, and any failed anchor aborts the whole run and restores the pristine
-files, so Blitz keeps running normally without patches. Run
-`blitz patch --force` only after confirming the new version is supported. The
-[update indicator](#update-indicator) tells you when a new build is supported so
-you can update on your own schedule.
+Blitz's own auto-updater stays disabled because a new build can change the
+source anchors and the native verifier layout. Updates are explicit instead:
+run `blitz upgrade` (or provide an installer to `blitz patch <installer>`).
+The new build is installed first, then patched. Unsupported builds and failed
+anchors are handled safely — the pristine files are restored and Blitz runs
+normally without patches. The [update indicator](#update-indicator) tells you
+when a new build is available and whether this patch version supports it.
 
 ## Backup and rollback
 
@@ -250,7 +260,9 @@ then snapshots `app.asar` and the Blitz native binaries in a
 `.blitz-cli-backups` directory next to the Blitz install (for example
 `%LOCALAPPDATA%\Programs\.blitz-cli-backups`). Each snapshot is recorded with
 SHA-256 checksums in a manifest, so a backup can never silently become an
-already-patched build.
+already-patched build. `blitz upgrade` also writes a `pre-update` snapshot; if
+the installer fails twice, those files are restored and the install is left
+unpatched so Blitz still starts.
 
 Blitz 3.0.35 ships a native ASAR verifier in
 `resources/binaries/blitz_core.node`. The patcher applies a two-byte fail-open

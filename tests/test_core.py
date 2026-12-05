@@ -18,9 +18,12 @@ from blitz_cli.asar import (
 from blitz_cli.backup import BackupEntry, BackupManager, BackupManifest
 from blitz_cli.cli import (
     _asar_has_patch_marker,
+    _ensure_normal_install,
     _ensure_pristine,
+    _run_patch_attempts,
     _validate_js_syntax,
     run_patch_on_installed,
+    run_upgrade,
 )
 from blitz_cli.config import BlitzCLIConfig, load_config
 from blitz_cli.exceptions import (
@@ -378,6 +381,35 @@ def test_patch_insert_after_regex():
         assert 'write("currentOTAVersion", version)' in text
 
 
+def test_run_patch_attempts_retries_once_then_succeeds():
+    calls = {"apply": 0, "restore": 0}
+
+    def apply():
+        calls["apply"] += 1
+        if calls["apply"] == 1:
+            raise PatchError("transient")
+
+    def restore():
+        calls["restore"] += 1
+
+    assert _run_patch_attempts(apply, restore) == 0
+    assert calls == {"apply": 2, "restore": 1}
+
+
+def test_run_patch_attempts_stops_after_two_failures():
+    calls = {"apply": 0, "restore": 0}
+
+    def apply():
+        calls["apply"] += 1
+        raise PatchError("still broken")
+
+    def restore():
+        calls["restore"] += 1
+
+    assert _run_patch_attempts(apply, restore) == 1
+    assert calls == {"apply": 2, "restore": 2}
+
+
 def test_apply_all_patches_strict_aborts_on_first_failure(tmp_path):
     target = tmp_path / "foo.js"
     target.write_text("anchor")
@@ -570,6 +602,212 @@ def test_ensure_pristine_restores_same_version_patch(monkeypatch, tmp_path):
 
     assert result == orig
     assert live.read_bytes() == b"pristine build"
+
+
+def _upgrade_paths(tmp_path):
+    app_dir = tmp_path / "Blitz"
+    asar = app_dir / "resources" / "app.asar"
+    asar.parent.mkdir(parents=True)
+    asar.write_bytes(b"new build")
+    return SimpleNamespace(
+        app_dir=app_dir,
+        asar=asar,
+        orig_asar=asar.with_name("app.asar.orig"),
+        unpacked_dir=app_dir / "resources" / "app.asar.unpacked",
+        binaries_dir=app_dir / "resources" / "binaries",
+        index_node=app_dir / "resources" / "binaries" / "index.node",
+        blitz_core_node=app_dir / "resources" / "binaries" / "blitz_core.node",
+        installer_ext=".exe",
+    )
+
+
+def _mock_upgrade_platform(monkeypatch, cli_mod, paths):
+    info = SimpleNamespace(system="Windows", machine="AMD64")
+    monkeypatch.setattr(cli_mod, "PlatformInfo", SimpleNamespace(detect=lambda: info))
+    monkeypatch.setattr(cli_mod, "resolve_platform_paths", lambda _info: paths)
+    return info
+
+
+def test_get_update_info_parses_version_and_url(monkeypatch):
+    import blitz_cli.installer as installer_mod
+
+    monkeypatch.setattr(
+        installer_mod,
+        "_fetch_latest_yml",
+        lambda _info: (
+            "latest.yml",
+            "version: 3.0.37\npath: Blitz-3.0.37.exe\n",
+        ),
+    )
+
+    version, url = installer_mod.get_update_info(SimpleNamespace(system="Windows"))
+
+    assert str(version) == "3.0.37"
+    assert url == "https://blitz-main.blitz.gg/Blitz-3.0.37.exe"
+
+
+def test_run_upgrade_skips_reinstall_when_already_latest(monkeypatch, tmp_path):
+    import blitz_cli.cli as cli_mod
+
+    paths = _upgrade_paths(tmp_path)
+    _mock_upgrade_platform(monkeypatch, cli_mod, paths)
+    latest = BlitzVersion.parse("3.0.35")
+    monkeypatch.setattr(cli_mod, "_read_installed_version", lambda _p: latest)
+    monkeypatch.setattr(
+        cli_mod, "get_update_info", lambda _i: (latest, "https://example/Blitz.exe")
+    )
+    monkeypatch.setattr(cli_mod, "download_installer", lambda *_a: pytest.fail("must not download"))
+    monkeypatch.setattr(
+        cli_mod, "_install_from_installer", lambda *_a: pytest.fail("must not install")
+    )
+    monkeypatch.setattr(cli_mod, "run_patch_on_installed", lambda *_a: 0)
+
+    assert run_upgrade(BlitzCLIConfig(), None) == 0
+
+
+def test_run_upgrade_installs_and_falls_back_to_normal_when_patch_fails(monkeypatch, tmp_path):
+    import blitz_cli.cli as cli_mod
+
+    paths = _upgrade_paths(tmp_path)
+    _mock_upgrade_platform(monkeypatch, cli_mod, paths)
+    versions = iter([BlitzVersion.parse("3.0.35"), BlitzVersion.parse("3.0.37")])
+    installer = tmp_path / "Blitz-3.0.37.exe"
+    monkeypatch.setattr(cli_mod, "_read_installed_version", lambda _p: next(versions))
+    monkeypatch.setattr(
+        cli_mod,
+        "get_update_info",
+        lambda _i: (BlitzVersion.parse("3.0.37"), "https://example/Blitz.exe"),
+    )
+    monkeypatch.setattr(cli_mod, "download_installer", lambda *_a: installer)
+    monkeypatch.setattr(cli_mod, "_snapshot_before_update", lambda *_a: None)
+    installed = []
+    monkeypatch.setattr(cli_mod, "_install_from_installer", lambda *_a: installed.append(_a[-1]))
+    monkeypatch.setattr(cli_mod, "is_version_supported", lambda *_a: True)
+    monkeypatch.setattr(cli_mod, "run_patch_on_installed", lambda *_a: 1)
+    restored = []
+    monkeypatch.setattr(cli_mod, "_ensure_normal_install", lambda p: restored.append(p) or True)
+
+    assert run_upgrade(BlitzCLIConfig(), None) == 0
+    assert installed == [installer]
+    assert restored == [paths]
+
+
+def test_run_upgrade_leaves_unsupported_build_unpatched(monkeypatch, tmp_path):
+    import blitz_cli.cli as cli_mod
+
+    paths = _upgrade_paths(tmp_path)
+    _mock_upgrade_platform(monkeypatch, cli_mod, paths)
+    versions = iter([BlitzVersion.parse("3.0.35"), BlitzVersion.parse("3.0.37")])
+    monkeypatch.setattr(cli_mod, "_read_installed_version", lambda _p: next(versions))
+    monkeypatch.setattr(
+        cli_mod,
+        "get_update_info",
+        lambda _i: (BlitzVersion.parse("3.0.37"), "https://example/Blitz.exe"),
+    )
+    monkeypatch.setattr(cli_mod, "download_installer", lambda *_a: tmp_path / "Blitz-3.0.37.exe")
+    monkeypatch.setattr(cli_mod, "_snapshot_before_update", lambda *_a: None)
+    monkeypatch.setattr(cli_mod, "_install_from_installer", lambda *_a: None)
+    monkeypatch.setattr(cli_mod, "is_version_supported", lambda *_a: False)
+    monkeypatch.setattr(
+        cli_mod, "run_patch_on_installed", lambda *_a: pytest.fail("must not patch")
+    )
+    restored = []
+    monkeypatch.setattr(cli_mod, "_ensure_normal_install", lambda p: restored.append(p) or True)
+
+    assert run_upgrade(BlitzCLIConfig(), None) == 0
+    assert restored == [paths]
+
+
+def test_run_upgrade_force_attempts_patch_on_unsupported_build(monkeypatch, tmp_path):
+    import blitz_cli.cli as cli_mod
+
+    paths = _upgrade_paths(tmp_path)
+    _mock_upgrade_platform(monkeypatch, cli_mod, paths)
+    versions = iter([BlitzVersion.parse("3.0.35"), BlitzVersion.parse("3.0.37")])
+    monkeypatch.setattr(cli_mod, "_read_installed_version", lambda _p: next(versions))
+    monkeypatch.setattr(
+        cli_mod,
+        "get_update_info",
+        lambda _i: (BlitzVersion.parse("3.0.37"), "https://example/Blitz.exe"),
+    )
+    monkeypatch.setattr(cli_mod, "download_installer", lambda *_a: tmp_path / "Blitz-3.0.37.exe")
+    monkeypatch.setattr(cli_mod, "_snapshot_before_update", lambda *_a: None)
+    monkeypatch.setattr(cli_mod, "_install_from_installer", lambda *_a: None)
+    patched = []
+    monkeypatch.setattr(cli_mod, "run_patch_on_installed", lambda *_a: patched.append(True) or 0)
+
+    config = BlitzCLIConfig(force=True)
+    assert run_upgrade(config, None) == 0
+    assert patched == [True]
+
+
+def test_run_upgrade_retries_installer_twice_then_restores(monkeypatch, tmp_path):
+    import blitz_cli.cli as cli_mod
+
+    paths = _upgrade_paths(tmp_path)
+    _mock_upgrade_platform(monkeypatch, cli_mod, paths)
+    monkeypatch.setattr(cli_mod, "_read_installed_version", lambda _p: BlitzVersion.parse("3.0.35"))
+    monkeypatch.setattr(
+        cli_mod,
+        "get_update_info",
+        lambda _i: (BlitzVersion.parse("3.0.37"), "https://example/Blitz.exe"),
+    )
+    monkeypatch.setattr(cli_mod, "download_installer", lambda *_a: tmp_path / "Blitz-3.0.37.exe")
+    monkeypatch.setattr(cli_mod, "_snapshot_before_update", lambda *_a: None)
+    attempts = []
+
+    def fail_install(*_args):
+        attempts.append(1)
+        raise RuntimeError("installer failed")
+
+    monkeypatch.setattr(cli_mod, "_install_from_installer", fail_install)
+    monkeypatch.setattr(cli_mod.time, "sleep", lambda _s: None)
+    restored = []
+    monkeypatch.setattr(
+        cli_mod,
+        "_restore_pre_update_snapshot",
+        lambda *_a: restored.append(True) or True,
+    )
+    normal = []
+    monkeypatch.setattr(cli_mod, "_ensure_normal_install", lambda p: normal.append(p) or True)
+    monkeypatch.setattr(
+        cli_mod, "run_patch_on_installed", lambda *_a: pytest.fail("must not patch")
+    )
+
+    assert run_upgrade(BlitzCLIConfig(), None) == 1
+    assert len(attempts) == 2
+    assert restored == [True]
+    assert normal == [paths]
+
+
+def test_ensure_normal_install_restores_unpatched_files(monkeypatch, tmp_path):
+    import blitz_cli.cli as cli_mod
+
+    live = tmp_path / "app.asar"
+    orig = tmp_path / "app.asar.orig"
+    live.write_bytes(b"patched /* blitz-unlock:pro */")
+    orig.write_bytes(b"pristine build")
+    core = tmp_path / "blitz_core.node"
+    core_orig = tmp_path / "blitz_core.node.orig"
+    core.write_bytes(b"patched native")
+    core_orig.write_bytes(b"pristine native")
+
+    version = BlitzVersion.parse("3.0.35")
+    monkeypatch.setattr(cli_mod, "read_blitz_version", lambda _p: version)
+    monkeypatch.setattr(
+        cli_mod,
+        "core_state",
+        lambda p: "patched" if p == core else "pristine",
+    )
+    synced = []
+    monkeypatch.setattr(cli_mod, "sync_cached_cores", lambda p: synced.append(p) or 0)
+
+    paths = SimpleNamespace(asar=live, orig_asar=orig, blitz_core_node=core)
+
+    assert _ensure_normal_install(paths) is True
+    assert live.read_bytes() == b"pristine build"
+    assert core.read_bytes() == b"pristine native"
+    assert synced == [core]
 
 
 def test_validate_js_syntax(tmp_path):

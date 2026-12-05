@@ -121,6 +121,13 @@ def test_update_badge_patch_applies_and_is_valid_js(tmp_path):
     assert result.returncode == 0, result.stderr
 
 
+def test_update_badge_offers_safe_upgrade_command():
+    renderer = RENDERER_SOURCE.read_text(encoding="utf-8")
+    assert 'UPGRADE_COMMAND = "blitz upgrade"' in renderer
+    assert 'REPATCH_COMMAND = "blitz patch"' in renderer
+    assert "blitz patch --force" not in renderer
+
+
 def test_update_badge_sources_are_present():
     assert RENDERER_SOURCE.exists()
     assert MAIN_SOURCE.exists()

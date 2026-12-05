@@ -1,7 +1,8 @@
 """Command-line interface for blitz-cli.
 
 Provides the ``blitz`` entry point with subcommands:
-  blitz              download, install, and patch Blitz
+  blitz              download, install, and patch Blitz (safe update)
+  blitz upgrade      install the latest Blitz, then patch or stay normal
   blitz install      download and install Blitz (no patching)
   blitz patch        patch an existing Blitz installation
   blitz patch <file> install from a local file, then patch
@@ -19,7 +20,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import List, Optional
+from typing import Callable, List, Optional
 
 from . import __version__
 from .asar import (
@@ -36,12 +37,14 @@ from .hashes import sha256_file
 from .installer import (
     download_installer,
     get_installer_url,
+    get_update_info,
     install_blitz,
     wait_for_asar,
 )
 from .logging import get_logger, setup_logging
 from .macos_installer import install_macos_dmg, resign_macos_app
 from .native_patch import (
+    backup_path,
     cached_core_paths,
     core_state,
     ensure_pristine_core,
@@ -73,6 +76,11 @@ BACKUP_FILES_ATTRS = [
     "index_node",
     "blitz_core_node",
 ]
+
+# Update/patch retry policy. A transient failure gets one more attempt; after
+# that the install is left in its normal, unpatched state.
+PATCH_ATTEMPTS = 2
+INSTALL_ATTEMPTS = 2
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
@@ -122,6 +130,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         choices=(
             "install",
             "patch",
+            "upgrade",
             "update",
             "rollback",
             "status",
@@ -218,12 +227,14 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 0
 
         if args.command is None:
-            # Default: full download + install + patch.
+            # Default: safe update — install, patch twice, fall back to normal.
             return run_full_flow(config, args.installer)
         if args.command == "install":
             return run_install_only(config, args.installer)
         if args.command == "patch":
             return run_patch_only(config, args.installer)
+        if args.command == "upgrade":
+            return run_upgrade(config, args.installer)
         if args.command == "update":
             return run_self_update(config)
         if args.command == "rollback":
@@ -249,29 +260,271 @@ def main(argv: Optional[List[str]] = None) -> int:
 
 
 def run_full_flow(config: BlitzCLIConfig, installer: Optional[Path]) -> int:
-    """Download, install, and patch Blitz (default command)."""
+    """Download, install, and safely patch Blitz (default command)."""
+    return run_upgrade(config, installer)
+
+
+def _install_from_installer(
+    config: BlitzCLIConfig,
+    info: PlatformInfo,
+    paths: BlitzPlatformPaths,
+    installer: Path,
+) -> None:
+    """Install a Blitz build and wait until its ASAR is available."""
+    if info.system == "Darwin":
+        # macOS .dmg cannot be executed directly — mount and copy instead.
+        install_macos_dmg(installer, paths.app_dir)
+        wait_for_asar(paths)
+        resign_macos_app(paths.app_dir)
+    else:
+        install_blitz(installer, info, config)
+        wait_for_asar(paths)
+
+
+def _read_installed_version(paths: BlitzPlatformPaths) -> Optional[BlitzVersion]:
+    """Read the installed Blitz version, returning ``None`` on failure."""
+    try:
+        if paths.asar.exists():
+            return read_blitz_version(paths.asar)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not detect Blitz version: %s", exc)
+    return None
+
+
+def _snapshot_before_update(
+    config: BlitzCLIConfig,
+    paths: BlitzPlatformPaths,
+    info: PlatformInfo,
+    version: Optional[BlitzVersion],
+) -> None:
+    """Snapshot the current files so a failed installer can be undone."""
+    if config.no_backup:
+        logger.warning("Skipping pre-update backup (--no-backup).")
+        return
+
+    files = [getattr(paths, attr) for attr in BACKUP_FILES_ATTRS]
+    files = [f for f in files if f.exists()]
+    if not files:
+        return
+
+    backup_dir = paths.app_dir.parent / ".blitz-cli-backups"
+    try:
+        BackupManager(backup_dir).create_snapshot(
+            files,
+            blitz_version=str(version) if version else None,
+            platform=f"{info.system} {info.machine}",
+            snapshot_name="pre-update",
+            base_dir=paths.app_dir,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not create a pre-update backup: %s", exc)
+
+
+def _restore_pre_update_snapshot(
+    config: BlitzCLIConfig,
+    paths: BlitzPlatformPaths,
+    info: PlatformInfo,
+) -> bool:
+    """Restore the files snapshotted before an update, if possible."""
+    if config.no_backup:
+        return False
+
+    backup_dir = paths.app_dir.parent / ".blitz-cli-backups"
+    manager = BackupManager(backup_dir)
+    if "pre-update" not in manager.list_snapshots():
+        return False
+
+    try:
+        changed = manager.verify_snapshot("pre-update")
+        if changed:
+            logger.error(
+                "Pre-update backup is damaged; cannot restore it: %s",
+                ", ".join(changed),
+            )
+            return False
+        kill_blitz_processes(info, paths.app_dir)
+        manager.rollback("pre-update", target_dir=paths.app_dir, verify_first=False)
+        sync_cached_cores(paths.blitz_core_node)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Could not restore the pre-update backup: %s", exc)
+        return False
+    return True
+
+
+def _ensure_normal_install(paths: BlitzPlatformPaths) -> bool:
+    """Best-effort restore of unpatched files so Blitz runs normally.
+
+    Never copies a pristine backup from a different Blitz version over the live
+    build. Returns ``True`` if anything was restored.
+    """
+    restored = False
+
+    try:
+        if paths.asar.exists() and _asar_has_patch_marker(paths.asar):
+            if paths.orig_asar.exists():
+                live_version = None
+                orig_version = None
+                try:
+                    live_version = read_blitz_version(paths.asar)
+                except Exception:  # noqa: BLE001
+                    pass
+                try:
+                    orig_version = read_blitz_version(paths.orig_asar)
+                except Exception:  # noqa: BLE001
+                    pass
+                if live_version is None or orig_version is None or live_version == orig_version:
+                    shutil.copy2(paths.orig_asar, paths.asar)
+                    logger.warning("Restored unpatched %s.", paths.asar.name)
+                    restored = True
+                else:
+                    logger.error(
+                        "Cannot safely unpatch app.asar: live build is %s but the "
+                        "pristine copy is %s.",
+                        live_version,
+                        orig_version,
+                    )
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Could not restore unpatched app.asar: %s", exc)
+
+    try:
+        if paths.blitz_core_node.exists() and core_state(paths.blitz_core_node) == "patched":
+            pristine_core = backup_path(paths.blitz_core_node)
+            if pristine_core.exists() and core_state(pristine_core) == "pristine":
+                shutil.copy2(pristine_core, paths.blitz_core_node)
+                refreshed = sync_cached_cores(paths.blitz_core_node)
+                logger.warning(
+                    "Restored unpatched %s%s.",
+                    paths.blitz_core_node.name,
+                    f" and {refreshed} cached copy(ies)" if refreshed else "",
+                )
+                restored = True
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Could not restore the unpatched native module: %s", exc)
+
+    return restored
+
+
+def run_upgrade(config: BlitzCLIConfig, installer: Optional[Path]) -> int:
+    """Install the latest Blitz, then patch it or leave it running normally.
+
+    This works from a patched or unpatched install. The installer always runs
+    before patching, so a new build is accepted even when its source anchors are
+    not supported yet. After installation, patching gets two attempts; if both
+    fail, the pristine files are restored and Blitz stays on the new build,
+    unpatched. A failed installer is retried once and then the previous files
+    are restored.
+    """
     info = PlatformInfo.detect()
     paths = resolve_platform_paths(info)
 
     logger.info("Platform: %s (%s)", info.system, info.machine)
     logger.info("Blitz install dir: %s", paths.app_dir)
 
-    if installer is None:
-        url = get_installer_url(info)
-        installer_path = download_installer(url, config)
-    else:
-        installer_path = installer
+    current_version = _read_installed_version(paths)
+    latest_version: Optional[BlitzVersion] = None
+    installer_path = installer
 
-    if info.system == "Darwin":
-        # macOS .dmg cannot be executed directly — mount and copy instead.
-        install_macos_dmg(installer_path, paths.app_dir)
-        wait_for_asar(paths)
-        resign_macos_app(paths.app_dir)
-    else:
-        install_blitz(installer_path, info, config)
-        wait_for_asar(paths)
+    if installer_path is None:
+        latest_version, url = get_update_info(info)
+        if (
+            current_version is not None
+            and latest_version is not None
+            and not (current_version < latest_version)
+        ):
+            logger.info(
+                "Blitz %s is already the latest published build; patching without " "reinstalling.",
+                current_version,
+            )
+        else:
+            if latest_version is not None:
+                logger.info("Latest published Blitz build: %s", latest_version)
+            installer_path = download_installer(url, config)
 
-    return run_patch_on_installed(config, paths, info)
+    if config.dry_run:
+        logger.info(
+            "[dry-run] Would install Blitz%s and patch it (up to %d attempts).",
+            f" from {installer_path.name}" if installer_path is not None else "",
+            PATCH_ATTEMPTS,
+        )
+        return 0
+
+    if installer_path is not None:
+        _snapshot_before_update(config, paths, info, current_version)
+
+        installed = False
+        last_error: Optional[BaseException] = None
+        for attempt in range(1, INSTALL_ATTEMPTS + 1):
+            try:
+                logger.info(
+                    "Installing Blitz update (attempt %d/%d) ...",
+                    attempt,
+                    INSTALL_ATTEMPTS,
+                )
+                _install_from_installer(config, info, paths, installer_path)
+                installed = True
+                break
+            except Exception as exc:  # noqa: BLE001
+                last_error = exc
+                logger.error(
+                    "Blitz update attempt %d/%d failed: %s",
+                    attempt,
+                    INSTALL_ATTEMPTS,
+                    exc,
+                )
+                if attempt < INSTALL_ATTEMPTS:
+                    time.sleep(1)
+
+        if not installed:
+            logger.error("Blitz could not be updated.")
+            if _restore_pre_update_snapshot(config, paths, info):
+                logger.error("Restored the previous Blitz installation files.")
+                _ensure_normal_install(paths)
+            elif last_error is not None:
+                logger.error("Last installer error: %s", last_error)
+            logger.error(
+                "Blitz was not updated and will run in its current state; verify it "
+                "still starts before trying again."
+            )
+            return 1
+
+    if not paths.asar.exists():
+        logger.error("Blitz app.asar not found at %s", paths.asar)
+        return 1
+
+    version = _read_installed_version(paths)
+    if version is not None:
+        logger.info("Installed Blitz version: %s", version)
+    else:
+        logger.warning("Could not detect the installed Blitz version.")
+
+    if not is_version_supported(version, SUPPORTED_BLITZ_VERSIONS) and not config.force:
+        _ensure_normal_install(paths)
+        logger.warning(
+            "Blitz %s is installed. blitz-unlock %s does not support this build yet, "
+            "so no patches were applied. Blitz will run normally.",
+            version or "unknown",
+            __version__,
+        )
+        return 0
+
+    try:
+        result = run_patch_on_installed(config, paths, info)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Patching failed: %s", exc)
+        result = 1
+
+    if result != 0:
+        _ensure_normal_install(paths)
+        logger.warning(
+            "Blitz %s was updated, but patching failed after %d attempts. "
+            "Blitz will run normally without patches.",
+            version or "unknown",
+            PATCH_ATTEMPTS,
+        )
+        return 0
+
+    logger.info("Blitz %s is updated and patched.", version)
+    return 0
 
 
 def run_install_only(config: BlitzCLIConfig, installer: Optional[Path]) -> int:
@@ -285,13 +538,7 @@ def run_install_only(config: BlitzCLIConfig, installer: Optional[Path]) -> int:
     else:
         installer_path = installer
 
-    if info.system == "Darwin":
-        install_macos_dmg(installer_path, paths.app_dir)
-        wait_for_asar(paths)
-        resign_macos_app(paths.app_dir)
-    else:
-        install_blitz(installer_path, info, config)
-        wait_for_asar(paths)
+    _install_from_installer(config, info, paths, installer_path)
 
     logger.info("Blitz installed (no patching).")
     return 0
@@ -306,23 +553,13 @@ def run_patch_only(config: BlitzCLIConfig, installer: Optional[Path]) -> int:
         logger.error("Blitz is not installed at %s", paths.app_dir)
         if installer is not None:
             logger.info("Installer provided — installing Blitz first ...")
-            if info.system == "Darwin":
-                install_macos_dmg(installer, paths.app_dir)
-                resign_macos_app(paths.app_dir)
-            else:
-                install_blitz(installer, info, config)
-            wait_for_asar(paths)
+            _install_from_installer(config, info, paths, installer)
         else:
             logger.error("Provide an installer path: blitz patch <installer>")
             return 1
     elif installer is not None:
         # Blitz already installed but user provided an installer — reinstall.
-        if info.system == "Darwin":
-            install_macos_dmg(installer, paths.app_dir)
-            resign_macos_app(paths.app_dir)
-        else:
-            install_blitz(installer, info, config)
-        wait_for_asar(paths)
+        _install_from_installer(config, info, paths, installer)
 
     return run_patch_on_installed(config, paths, info)
 
@@ -445,73 +682,131 @@ def run_patch_on_installed(
     all_files, unpacked = parse_asar_header(paths.asar)
     unpack_glob = derive_unpack_glob(all_files, unpacked)
 
-    try:
-        with tempfile.TemporaryDirectory(prefix="blitz-asar-") as tmp:
-            src_dir = Path(tmp) / "asar-src"
-            extract_asar(paths.asar, src_dir, node_path, npx_path)
+    return _run_patch_attempts(
+        lambda: _apply_patches_and_repack(
+            paths,
+            patches,
+            node_path,
+            npm_path,
+            npx_path,
+            unpack_glob,
+            unpacked,
+        ),
+        lambda: _restore_pristine_files(paths, pristine, core_pristine),
+    )
 
-            # All-or-nothing: a single missing anchor aborts before the live
-            # ASAR is replaced, so Blitz keeps its normal, working files.
-            apply_all_patches(src_dir, patches, strict=True)
 
-            # Validate the JavaScript of every patched file before touching
-            # the live install. A syntax error here means Blitz would not boot.
-            failures = _validate_js_syntax(src_dir, patches, node_path)
-            if failures:
-                for rel, err in failures:
-                    logger.error("Invalid JavaScript after patching %s:\n%s", rel, err)
-                logger.error(
-                    "Aborting: patched source failed syntax validation. "
-                    "The live app.asar was left untouched (pristine)."
-                )
-                return 1
+def _apply_patches_and_repack(
+    paths: BlitzPlatformPaths,
+    patches: List,
+    node_path: str,
+    npm_path: str,
+    npx_path: str,
+    unpack_glob: str,
+    unpacked: set,
+) -> None:
+    """Apply all patches to a temporary extraction and repack the live ASAR.
 
-            # Let the native verifier accept the repacked ASAR. Patch the
-            # resources copy and any cached copy Blitz may load instead.
-            patch_core(paths.blitz_core_node)
-            cached_changed = patch_cached_cores(cached_core_paths())
-            if cached_changed:
-                logger.info("Patched %d cached native module(s)", cached_changed)
+    Raises on the first failure, before or during the live replacement. Callers
+    restore the pristine files in that case.
+    """
+    with tempfile.TemporaryDirectory(prefix="blitz-asar-") as tmp:
+        src_dir = Path(tmp) / "asar-src"
+        extract_asar(paths.asar, src_dir, node_path, npx_path)
 
-            repack_asar(
-                src_dir,
-                paths.asar,
-                unpack_glob,
-                node_path,
-                npm_path,
-                npx_path,
-                preserve_unpacked=True,
+        # All-or-nothing: a single missing anchor aborts before the live
+        # ASAR is replaced, so Blitz keeps its normal, working files.
+        apply_all_patches(src_dir, patches, strict=True)
+
+        # Validate the JavaScript of every patched file before touching
+        # the live install. A syntax error here means Blitz would not boot.
+        failures = _validate_js_syntax(src_dir, patches, node_path)
+        if failures:
+            for rel, err in failures:
+                logger.error("Invalid JavaScript after patching %s:\n%s", rel, err)
+            raise BlitzCLIError(
+                "Patched source failed syntax validation",
+                detail=f"{len(failures)} file(s) would not load",
             )
 
-            # Guard against a repack that drops the ASAR "unpacked" flags.
-            # Native modules would then be packed into the archive and
-            # Electron would try to load them from a temp directory without
-            # their dependent DLLs, crashing on startup.
-            _, repacked_unpacked = parse_asar_header(paths.asar)
-            if repacked_unpacked != unpacked:
-                missing = sorted(unpacked - repacked_unpacked)
-                raise BlitzCLIError(
-                    "Repacked ASAR lost unpacked-file flags",
-                    detail=(
-                        f"{len(missing)} native file(s) would be packed, e.g. "
-                        + ", ".join(missing[:3])
-                    ),
-                )
-    except Exception:
-        # Any unexpected failure: restore the pristine ASAR so Blitz keeps working.
-        logger.error("Patching failed — restoring pristine app.asar.")
-        shutil.copy2(pristine, paths.asar)
-        if core_pristine is not None and core_pristine.exists():
-            shutil.copy2(core_pristine, paths.blitz_core_node)
-            logger.error("Restored pristine %s.", paths.blitz_core_node.name)
-            refreshed = sync_cached_cores(paths.blitz_core_node)
-            if refreshed:
-                logger.error("Restored %d cached native module(s).", refreshed)
-        logger.error("Rollback complete. Blitz will start normally without patches.")
-        raise
+        # Let the native verifier accept the repacked ASAR. Patch the
+        # resources copy and any cached copy Blitz may load instead.
+        patch_core(paths.blitz_core_node)
+        cached_changed = patch_cached_cores(cached_core_paths())
+        if cached_changed:
+            logger.info("Patched %d cached native module(s)", cached_changed)
 
-    logger.info("Patching complete.")
-    return 0
+        repack_asar(
+            src_dir,
+            paths.asar,
+            unpack_glob,
+            node_path,
+            npm_path,
+            npx_path,
+            preserve_unpacked=True,
+        )
+
+        # Guard against a repack that drops the ASAR "unpacked" flags.
+        # Native modules would then be packed into the archive and
+        # Electron would try to load them from a temp directory without
+        # their dependent DLLs, crashing on startup.
+        _, repacked_unpacked = parse_asar_header(paths.asar)
+        if repacked_unpacked != unpacked:
+            missing = sorted(unpacked - repacked_unpacked)
+            raise BlitzCLIError(
+                "Repacked ASAR lost unpacked-file flags",
+                detail=(
+                    f"{len(missing)} native file(s) would be packed, e.g. " + ", ".join(missing[:3])
+                ),
+            )
+
+
+def _restore_pristine_files(
+    paths: BlitzPlatformPaths,
+    pristine: Path,
+    core_pristine: Optional[Path],
+) -> None:
+    """Put the pristine ASAR and native module back after a failed attempt."""
+    logger.error("Restoring pristine app.asar.")
+    shutil.copy2(pristine, paths.asar)
+    if core_pristine is not None and core_pristine.exists():
+        shutil.copy2(core_pristine, paths.blitz_core_node)
+        logger.error("Restored pristine %s.", paths.blitz_core_node.name)
+        refreshed = sync_cached_cores(paths.blitz_core_node)
+        if refreshed:
+            logger.error("Restored %d cached native module(s).", refreshed)
+    logger.error("Rollback complete. Blitz will start normally without patches.")
+
+
+def _run_patch_attempts(
+    apply: Callable[[], None],
+    restore: Callable[[], None],
+    attempts: int = PATCH_ATTEMPTS,
+) -> int:
+    """Run ``apply`` up to ``attempts`` times, restoring between failures.
+
+    Returns ``0`` on success. After the final failure the normal, unpatched
+    state is restored and ``1`` is returned.
+    """
+    for attempt in range(1, attempts + 1):
+        try:
+            apply()
+            logger.info("Patching complete.")
+            return 0
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Patching attempt %d/%d failed: %s", attempt, attempts, exc)
+            try:
+                restore()
+            except Exception as restore_exc:  # noqa: BLE001
+                logger.error("Could not restore pristine files: %s", restore_exc)
+            if attempt < attempts:
+                logger.warning("Retrying patch attempt %d/%d ...", attempt + 1, attempts)
+
+    logger.error(
+        "Patching failed after %d attempts. Blitz will start normally without patches.",
+        attempts,
+    )
+    return 1
 
 
 def _asar_has_patch_marker(asar_path: Path) -> bool:

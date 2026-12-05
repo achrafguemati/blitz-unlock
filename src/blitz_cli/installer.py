@@ -9,12 +9,12 @@ from __future__ import annotations
 import re
 import tempfile
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Tuple
 
 import requests
 
 from .config import BlitzCLIConfig
-from .exceptions import VerificationError
+from .exceptions import VerificationError, VersionError
 from .hashes import VerifiedDownload
 from .logging import get_logger
 from .platform import (
@@ -23,6 +23,7 @@ from .platform import (
     kill_blitz_processes,
     run_installer,
 )
+from .version import BlitzVersion
 
 logger = get_logger()
 
@@ -36,15 +37,8 @@ LATEST_YML = {"Windows": "latest.yml", "Darwin": "latest-mac.yml"}
 INSTALLER_CHECKSUMS: dict = {}
 
 
-def get_installer_url(info: PlatformInfo) -> str:
-    """Resolve the Blitz installer URL for the current platform.
-
-    Fetches the platform-specific ``latest.yml`` from Blitz's update server
-    and extracts the installer file URL.
-
-    Raises:
-        VerificationError: If the URL cannot be determined.
-    """
+def _fetch_latest_yml(info: PlatformInfo) -> Tuple[str, str]:
+    """Fetch the platform update manifest and return ``(name, text)``."""
     yml_name = LATEST_YML.get(info.system)
     if not yml_name:
         raise VerificationError(
@@ -64,7 +58,11 @@ def get_installer_url(info: PlatformInfo) -> str:
             detail=str(exc),
         ) from exc
 
-    text = r.text
+    return yml_name, r.text
+
+
+def _installer_url_from_yml(text: str, info: PlatformInfo, yml_name: str) -> str:
+    """Extract the installer URL from a fetched update manifest."""
     if info.system == "Windows":
         m = re.search(r"^path:\s*(\S+\.exe)", text, re.MULTILINE)
     elif info.system == "Darwin":
@@ -85,6 +83,42 @@ def get_installer_url(info: PlatformInfo) -> str:
         )
 
     return f"{UPDATE_BASE}/{m.group(1).strip()}"
+
+
+def get_update_info(info: PlatformInfo) -> Tuple[Optional[BlitzVersion], str]:
+    """Return ``(latest_version, installer_url)`` from Blitz's update feed.
+
+    The version is optional so callers can still install when the feed's
+    version field cannot be parsed.
+    """
+    yml_name, text = _fetch_latest_yml(info)
+    version: Optional[BlitzVersion] = None
+    version_match = re.search(r"^version:\s*(\S+)", text, re.MULTILINE)
+    if version_match:
+        raw_version = version_match.group(1).strip().strip("'\"")
+        try:
+            version = BlitzVersion.parse(raw_version)
+        except VersionError as exc:
+            logger.warning(
+                "Could not parse Blitz version %r from %s: %s",
+                raw_version,
+                yml_name,
+                exc,
+            )
+    return version, _installer_url_from_yml(text, info, yml_name)
+
+
+def get_installer_url(info: PlatformInfo) -> str:
+    """Resolve the Blitz installer URL for the current platform.
+
+    Fetches the platform-specific ``latest.yml`` from Blitz's update server
+    and extracts the installer file URL.
+
+    Raises:
+        VerificationError: If the URL cannot be determined.
+    """
+    yml_name, text = _fetch_latest_yml(info)
+    return _installer_url_from_yml(text, info, yml_name)
 
 
 def download_installer(
