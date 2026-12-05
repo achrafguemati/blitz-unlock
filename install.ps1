@@ -196,25 +196,35 @@ $blitzExe = Join-Path $env:LOCALAPPDATA "Programs\Blitz\Blitz.exe"
 if (Test-Path $blitzExe) {
     Write-Ok "Found Blitz.exe at $blitzExe"
     Write-Ok "Launching Blitz to verify it starts..."
-    $blitzProc = Start-Process -FilePath $blitzExe -Wait -NoNewWindow -PassThru -TimeoutSeconds 10 -ErrorAction SilentlyContinue
-    if ($blitzProc -and $blitzProc.HasExited) {
-        $exitCode = $blitzProc.ExitCode
-        Write-Fail "Blitz exited immediately with code $exitCode."
-        Write-Fail "The patched Blitz does not work correctly."
-        Write-Ok ""
-        Write-Ok "Rolling back to original Blitz files..."
-        & $PyCmd -m blitz_cli.cli rollback
-        if ($LASTEXITCODE -eq 0) {
-            Write-Ok "Rollback complete. Original Blitz files restored."
-            Write-Ok "Run Blitz normally - it should work with the original files."
-        } else {
-            Write-Fail "Rollback failed. Run: blitz rollback --verbose"
-        }
+    $blitzProc = Start-Process -FilePath $blitzExe -NoNewWindow -PassThru -ErrorAction SilentlyContinue
+    if (-not $blitzProc) {
+        Write-Warn "Could not launch Blitz.exe."
     } else {
-        Write-Ok "OK: Blitz launched successfully."
-        # Try to close it gracefully
-        try { $blitzProc.CloseMainWindow() | Out-Null } catch {}
-        try { Stop-Process -Id $blitzProc.Id -Force -ErrorAction SilentlyContinue } catch {}
+        # Wait up to 10 seconds to see if Blitz stays running.
+        $waited = 0
+        while ($waited -lt 10 -and -not $blitzProc.HasExited) {
+            Start-Sleep -Milliseconds 500
+            $waited += 500
+        }
+        if ($blitzProc.HasExited) {
+            $exitCode = $blitzProc.ExitCode
+            Write-Fail "Blitz exited immediately with code $exitCode."
+            Write-Fail "The patched Blitz does not work correctly."
+            Write-Ok ""
+            Write-Ok "Rolling back to original Blitz files..."
+            & $PyCmd -m blitz_cli.cli rollback
+            if ($LASTEXITCODE -eq 0) {
+                Write-Ok "Rollback complete. Original Blitz files restored."
+                Write-Ok "Run Blitz normally - it should work with the original files."
+            } else {
+                Write-Fail "Rollback failed. Run: blitz rollback --verbose"
+            }
+        } else {
+            Write-Ok "OK: Blitz launched successfully."
+            # Try to close it gracefully
+            try { $blitzProc.CloseMainWindow() | Out-Null } catch {}
+            try { Stop-Process -Id $blitzProc.Id -Force -ErrorAction SilentlyContinue } catch {}
+        }
     }
 } else {
     Write-Warn "Blitz.exe not found at $blitzExe"
