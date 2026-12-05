@@ -21,7 +21,7 @@ try:
     import tomllib  # type: ignore[import-not-found]  # Python 3.11+
 except ModuleNotFoundError:  # pragma: no cover
     try:
-        import tomli as tomllib  # type: ignore[import-not-found]
+        import tomli as tomllib
     except ImportError:  # pragma: no cover
         tomllib = None
 
