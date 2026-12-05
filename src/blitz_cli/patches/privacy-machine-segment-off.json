@@ -1,0 +1,8 @@
+{
+  "priority": 9,
+  "file": "src/util/machineInfo.js",
+  "description": "Privacy: stop the SHA-256(machineId) fingerprint lookup against data.v2.iesdev.com. The caller already handles a null profile.",
+  "type": "replace",
+  "find": "  if (!userProfile) {\n    try {\n      const machineId = getMachineID();\n      const hash = crypto.createHash(\"sha256\").update(machineId).digest(\"hex\");\n      const request = await fetch(\n        `https://data.v2.iesdev.com/api/v1/query_objects/prod/bi/machine_segment?id=${hash}`\n      );",
+  "replace": "  if (!userProfile) {\n    // blitz-unlock: privacy - never send a machine-id fingerprint.\n    return null;\n    try {\n      const machineId = getMachineID();\n      const hash = crypto.createHash(\"sha256\").update(machineId).digest(\"hex\");\n      const request = await fetch(\n        `https://data.v2.iesdev.com/api/v1/query_objects/prod/bi/machine_segment?id=${hash}`\n      );"
+}

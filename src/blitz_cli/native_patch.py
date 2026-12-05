@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import time
 from pathlib import Path
 from typing import List, Literal, Optional, Sequence
 
@@ -167,16 +168,27 @@ def sync_cached_cores(source: Path) -> int:
     """Copy the pristine native module over every cached copy.
 
     Used after rollback so the next launch does not keep using a patched
-    module from the dependency cache.
+    module from the dependency cache.  Waits briefly for dying Blitz
+    processes to release their handles.
     """
     changed = 0
     for path in cached_core_paths():
         if path == source:
             continue
-        try:
-            if core_state(path) != core_state(source):
-                shutil.copy2(source, path)
-                changed += 1
-        except (OSError, PatchError) as exc:
-            logger.warning("Could not refresh cached native module %s: %s", path, exc)
+        last_exc: Optional[BaseException] = None
+        for _ in range(10):
+            try:
+                if core_state(path) != core_state(source):
+                    shutil.copy2(source, path)
+                    changed += 1
+                last_exc = None
+                break
+            except OSError as exc:
+                last_exc = exc
+                time.sleep(0.5)
+            except PatchError as exc:
+                last_exc = exc
+                break
+        if last_exc is not None:
+            logger.warning("Could not refresh cached native module %s: %s", path, last_exc)
     return changed

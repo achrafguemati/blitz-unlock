@@ -92,10 +92,17 @@ enabled_patches:
   - pro-subscriber
   - cdp-pro-subscriber
   - remove-ad-slots
-disabled_patches:
-  - ad-block
   - disable-autoupdate
   - ota-suppress
+  - privacy-anon-machine-id
+  - privacy-machine-info-off
+  - privacy-crash-reports-off
+  - privacy-machine-segment-off
+  - privacy-install-ping-off
+  - privacy-machine-id-file
+  - privacy-block-telemetry
+disabled_patches:
+  - ad-block
 
 # Behaviour
 dry_run: false
@@ -134,14 +141,50 @@ abort on unsupported builds, or `--force` if you know the patches apply.
 | Patch | Description |
 |-------|-------------|
 | `pro-subscriber` | Injects `PRO_SUBSCRIBER` into the main-process `fetchUser()` result so game handlers and window sizing treat the account as premium. |
-| `cdp-pro-subscriber` | Rewrites the web app's `auth.blitz.gg` GraphQL response via the Chrome DevTools Protocol (Fetch domain) so the UI shows Premium. |
+| `cdp-pro-subscriber` | Rewrites the web app's `auth.blitz.gg` GraphQL response via the Chrome DevTools Protocol (Fetch domain) so the UI shows Premium. Also drops science/GA/geo-IP requests and scrubs the stored hardware fingerprint. |
 | `remove-ad-slots` | Hides ad slot elements and restores full content width after page load. |
-| `ad-block` | Blocks ad/tracking hosts at the Electron session level (disabled by default). |
-| `disable-autoupdate` | Disables the automatic updater (disabled by default). |
-| `ota-suppress` | Suppresses OTA-triggered web app reloads and version notifications (disabled by default). |
+| `disable-autoupdate` | Disables the automatic updater so a new Blitz build cannot replace the patched files unexpectedly. |
+| `ota-suppress` | Suppresses OTA-triggered web app reloads and version notifications. |
+| `privacy-anon-machine-id` | Returns a random per-install id instead of the hardware machine id to the renderer. |
+| `privacy-machine-info-off` | Stops exposing CPU, GPU, RAM, monitor and window-size data to the renderer. |
+| `privacy-crash-reports-off` | Disables Electron/Sentry crash-dump uploads. |
+| `privacy-machine-segment-off` | Removes the `SHA-256(machineId)` fingerprint lookup against `data.v2.iesdev.com`. |
+| `privacy-install-ping-off` | Removes the first-install `APP_INSTALL` ping that sends the raw machine id to `science.v2.iesdev.com`. |
+| `privacy-machine-id-file` | Writes the random per-install id to `.machineId` instead of the real hardware id. |
+| `privacy-block-telemetry` | Blocks Blitz science analytics, Google Analytics/GTM and the geo-IP lookup at the Electron session layer. |
+| `ad-block` | Blocks ad/tracking hosts at the Electron session level (disabled by default; conflicts with `privacy-block-telemetry`, enable only one). |
 
 Pro patches change the subscription status reported to the local Blitz client.
 Back up your data before patching.
+
+## Privacy
+
+The default privacy patches remove the client-side data collection that is not
+needed for the app to work:
+
+- `science.v2.iesdev.com` analytics events (page views, game events, ad events)
+- Google Analytics / Google Tag Manager
+- the `utils.iesdev.com/api/geo-ip` country lookup
+- Electron crash-dump uploads
+- the `SHA-256(machineId)` machine-segment lookup
+- raw hardware-id exposure through the renderer IPC and `.machineId`
+
+After patching, `$blitz:app:science` in the web app contains no machine id,
+computer specs or location; the random id is stored in `%APPDATA%\.blitz-anon-id`.
+The main window and overlay are unaffected, and first-party `blitz.gg` /
+`iesdev.com` content requests still work.
+
+**Limits.** This reduces the client-side fingerprint, but it cannot make the
+patch invisible. Blitz's auth server knows the account's real subscription; the
+Premium unlock rewrites only the response the client sees. Premium-only server
+endpoints, account-level analytics and any future integrity check still run on
+Blitz's side. If a ban matters to you, use a disposable account. No client patch
+can guarantee undetectability.
+
+Updating Blitz is also intentionally disabled: a new build can change the
+source anchors and the native verifier layout. If that happens, the patcher
+skips the affected patch and rolls back rather than corrupting the app; run
+`blitz patch --force` only after confirming the new version is supported.
 
 ## Backup and rollback
 

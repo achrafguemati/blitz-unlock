@@ -1,0 +1,8 @@
+{
+  "priority": 9,
+  "file": "src/listeners/system.js",
+  "description": "Privacy: do not expose CPU, GPU, RAM, monitor or window-size data to the renderer. Blitz's science telemetry used this as a hardware fingerprint.",
+  "type": "replace",
+  "find": "addListener(EvTypes.MACHINE_INFO, async () => {\n  try {\n    const { getMachineInfo } = require(\"../util/machineInfo\");\n    const machineInfo = (await getMachineInfo()) || {};\n    const displays = screen.getAllDisplays() || [];\n    const [width, height] = windows.client.getSize();\n    machineInfo.monitors = displays.map(({ size, internal, rotation }) => ({\n      size,\n      internal,\n      rotation,\n    }));\n    machineInfo.windowSize = { width, height };\n    return machineInfo;\n  } catch (error) {\n    console.log(\"wtf???\", error);\n  }\n});",
+  "replace": "addListener(EvTypes.MACHINE_INFO, async () => {\n  // blitz-unlock: privacy - never expose hardware fingerprints.\n  return null;\n});"
+}

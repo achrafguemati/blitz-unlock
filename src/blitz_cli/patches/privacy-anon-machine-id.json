@@ -1,0 +1,8 @@
+{
+  "priority": 9,
+  "file": "src/listeners/system.js",
+  "description": "Privacy: return a random per-install id instead of the hardware machine id to the renderer, so the web app cannot read the real hardware fingerprint.",
+  "type": "replace",
+  "find": "addListener(EvTypes.MACHINE_ID, (value) => {\n  try {\n    if (typeof value === \"object\" && value.hash === true) {\n      const machineId = getMachineID();\n      return crypto\n        .createHash(value.algo || \"sha256\")\n        .update(machineId)\n        .digest(\"hex\");\n    }\n    return getMachineID();\n  } catch (error) {}\n});",
+  "replace": "addListener(EvTypes.MACHINE_ID, (value) => {\n  try {\n    // blitz-unlock: privacy - expose a random per-install id, never the\n    // hardware machine id.\n    const fs = require(\"fs\");\n    const path = require(\"path\");\n    const anonFile = path.join(app.getPath(\"appData\"), \".blitz-anon-id\");\n    let machineId = \"\";\n    try {\n      machineId = fs.readFileSync(anonFile, \"utf8\").trim();\n    } catch (_e) {}\n    if (!machineId) {\n      machineId = crypto.randomUUID();\n      try {\n        fs.writeFileSync(anonFile, machineId);\n      } catch (_e) {}\n    }\n    if (typeof value === \"object\" && value.hash === true) {\n      return crypto\n        .createHash(value.algo || \"sha256\")\n        .update(machineId)\n        .digest(\"hex\");\n    }\n    return machineId;\n  } catch (error) {}\n});"
+}

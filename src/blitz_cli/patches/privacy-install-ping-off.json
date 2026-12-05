@@ -1,0 +1,8 @@
+{
+  "priority": 9,
+  "file": "src/autoUpdater/index.js",
+  "description": "Privacy: remove the first-install APP_INSTALL ping that sends the raw machine id to science.v2.iesdev.com, and stop logging the machine id.",
+  "type": "replace",
+  "find": "    const installDetails = await getInstallationDetails();\n    let machineId;\n    try {\n      machineId = getMachineID();\n      log.info(\"[core]\", \"machineID\", machineId);\n    } catch (e) {\n      log.error(\"[core]\", \"machineID not found\");\n    }\n\n    if (!installDetails && machineId) {",
+  "replace": "    const installDetails = await getInstallationDetails();\n    const machineId = null;\n\n    // blitz-unlock: privacy - never report the install id.\n    if (false) {"
+}

@@ -10,6 +10,7 @@ import os
 import platform
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -174,6 +175,33 @@ def kill_blitz_processes(info: PlatformInfo, app_dir: Optional[Path] = None) -> 
                 stdin=subprocess.DEVNULL,
                 env=env,
             )
+
+            # Stop-Process returns before every child has released its file
+            # handles. Poll briefly so callers can safely replace the native
+            # module immediately afterwards.
+            deadline = time.monotonic() + 10
+            check_script = (
+                "$p = Get-CimInstance Win32_Process -Filter "
+                "\"Name='Blitz.exe'\" | Where-Object { $_.ExecutablePath -eq "
+                "$env:BLITZ_KILL_EXE }; if ($p) { 'alive' }"
+            )
+            while time.monotonic() < deadline:
+                check = subprocess.run(
+                    [
+                        "powershell",
+                        "-NoProfile",
+                        "-NonInteractive",
+                        "-Command",
+                        check_script,
+                    ],
+                    capture_output=True,
+                    text=True,
+                    stdin=subprocess.DEVNULL,
+                    env=env,
+                )
+                if "alive" not in (check.stdout or ""):
+                    break
+                time.sleep(0.5)
             return
 
         # Exclude this process as a fallback when the install path is unknown.

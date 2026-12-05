@@ -1,0 +1,8 @@
+{
+  "priority": 9,
+  "file": "src/blitz-entry.js",
+  "description": "Privacy: persist the random per-install id to .machineId instead of the real hardware machine id.",
+  "type": "replace",
+  "find": "async function writeMachineID() {\n  try {\n    const machineId = getMachineID();\n    const machineIDFile = path.join(app.getPath(\"appData\"), \".machineId\");\n    await fse.writeFile(machineIDFile, machineId);\n  } catch (err) {\n    log.error(\"[core]\", \"Error:\", err);\n  }\n}",
+  "replace": "async function writeMachineID() {\n  try {\n    // blitz-unlock: privacy - never persist the hardware machine id.\n    const crypto = require(\"crypto\");\n    const machineIDFile = path.join(app.getPath(\"appData\"), \".machineId\");\n    const anonFile = path.join(app.getPath(\"appData\"), \".blitz-anon-id\");\n    let anonId = \"\";\n    try {\n      anonId = (await fse.readFile(anonFile, \"utf8\")).trim();\n    } catch (_e) {}\n    if (!anonId) {\n      anonId = crypto.randomUUID();\n      await fse.writeFile(anonFile, anonId);\n    }\n    await fse.writeFile(machineIDFile, anonId);\n  } catch (err) {\n    log.error(\"[core]\", \"Error:\", err);\n  }\n}"
+}

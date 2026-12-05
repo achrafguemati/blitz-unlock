@@ -412,6 +412,37 @@ def test_load_patches_from_dir(tmp_path):
     assert patches[0].priority == 5
 
 
+def test_privacy_patches_are_present_and_valid():
+    patches_dir = Path(__file__).resolve().parents[1] / "src" / "blitz_cli" / "patches"
+    patches = {p.name: p for p in load_patches(patches_dir)}
+    expected = {
+        "privacy-anon-machine-id",
+        "privacy-block-telemetry",
+        "privacy-crash-reports-off",
+        "privacy-install-ping-off",
+        "privacy-machine-id-file",
+        "privacy-machine-info-off",
+        "privacy-machine-segment-off",
+    }
+    assert expected <= set(patches)
+    for name in expected:
+        patch = patches[name]
+        assert patch.patch_type == "replace"
+        assert patch.find
+        assert patch.replace
+        assert "blitz-unlock" in patch.replace
+
+
+def test_cdp_patch_includes_privacy_guards():
+    patches_dir = Path(__file__).resolve().parents[1] / "src" / "blitz_cli" / "patches"
+    patches = {p.name: p for p in load_patches(patches_dir)}
+    replace = patches["cdp-pro-subscriber"].replace
+    assert "science.v2.iesdev.com" in replace
+    assert "googletagmanager.com" in replace
+    assert "geo-ip" in replace
+    assert "computerSpecs = null" in replace
+
+
 # ── Patch safety ──────────────────────────────────────────────────────────────
 
 

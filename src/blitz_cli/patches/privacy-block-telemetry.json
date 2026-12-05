@@ -1,0 +1,8 @@
+{
+  "priority": 11,
+  "file": "src/electronWindowHandlers.js",
+  "description": "Privacy: block Blitz science analytics, Google Analytics/GTM and the geo-IP lookup at the Electron session layer. Content APIs are untouched.",
+  "type": "replace",
+  "find": "function interceptRequests(window) {\n  // Mess with request headers necessary for internal requests.",
+  "replace": "function interceptRequests(window) {\n  // blitz-unlock: privacy - block analytics and fingerprint endpoints.\n  try {\n    const _ses = window.webContents.session;\n    if (!_ses.__blitzUnlockPrivacy) {\n      _ses.__blitzUnlockPrivacy = true;\n      _ses.webRequest.onBeforeRequest(\n        {\n          urls: [\n            \"https://science.v2.iesdev.com/*\",\n            \"https://google-analytics.com/*\",\n            \"https://www.google-analytics.com/*\",\n            \"https://*.google-analytics.com/*\",\n            \"https://googletagmanager.com/*\",\n            \"https://www.googletagmanager.com/*\",\n            \"https://utils.iesdev.com/api/geo-ip\",\n          ],\n        },\n        (details, callback) => callback({ cancel: true })\n      );\n    }\n  } catch (_e) {}\n\n  // Mess with request headers necessary for internal requests."
+}

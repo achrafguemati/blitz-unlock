@@ -1,0 +1,8 @@
+{
+  "priority": 9,
+  "file": "src/crashReporter.js",
+  "description": "Privacy: disable Electron's crash reporter upload (Sentry minidumps). Local crash handling for game crashes is left untouched.",
+  "type": "replace",
+  "find": "// Report crash reports for low level stuffs\ncrashReporter.start({\n  ignoreSystemCrashHandler: true,\n  submitURL,\n  compress: true,\n});",
+  "replace": "// blitz-unlock: privacy - crash uploads disabled.\nvoid submitURL;"
+}
