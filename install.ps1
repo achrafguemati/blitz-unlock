@@ -1,7 +1,7 @@
 # Blitz Unlock Installer — Windows (PowerShell)
 # Run with: iwr -useb https://raw.githubusercontent.com/achrafguemati/blitz-unlock/main/install.ps1 | iex
 #
-# Installs blitz-unlock as a Python package and runs it against your Blitz install.
+# Installs blitz-unlock, checks Blitz version, updates if needed, and applies Pro patches automatically.
 $ErrorActionPreference = "Stop"
 
 if ($env:BLITZ_CLI_REPO -ne $null -and $env:BLITZ_CLI_REPO -ne "") {
@@ -36,7 +36,7 @@ $PyCmd = Find-Python
 if ($PyCmd) {
     Write-Ok "Python found: $PyCmd"
 } else {
-    Write-Warn "Python not found - installing via winget ..."
+    Write-Warn "Python not found - installing via winget"
     winget install --id Python.Python.3.12 --silent --accept-package-agreements --accept-source-agreements | Out-Null
     $env:PATH = [System.Environment]::GetEnvironmentVariable("Path", "Machine")
     $userPath = [System.Environment]::GetEnvironmentVariable("Path", "User")
@@ -51,7 +51,7 @@ Write-Step "Checking Node.js"
 if (Get-Command node -ErrorAction SilentlyContinue) {
     Write-Ok "Node.js found: $(node --version)"
 } else {
-    Write-Warn "Node.js not found - installing via winget ..."
+    Write-Warn "Node.js not found - installing via winget"
     winget install --id OpenJS.NodeJS.LTS --silent --accept-package-agreements --accept-source-agreements | Out-Null
     $env:PATH = [System.Environment]::GetEnvironmentVariable("Path", "Machine")
     $userPath = [System.Environment]::GetEnvironmentVariable("Path", "User")
@@ -79,7 +79,7 @@ Write-Step "Installing blitz-unlock Python package"
 & $PyCmd -m pip install --user "$Tmp" | Out-Null
 Write-Ok "blitz-unlock installed"
 
-# Add user Scripts directory to PATH so the `blitz` console script works.
+# Add user Scripts directory to PATH so the blitz console script works.
 $pyVer = & $PyCmd --version 2>$null
 $userScripts = $null
 if ($pyVer -match "Python (\d+)\.(\d+)") {
@@ -106,18 +106,89 @@ if ($userScripts) {
     [System.Environment]::SetEnvironmentVariable("Path", $env:PATH, "User")
     Write-Ok "Added $userScripts to PATH"
 } else {
-    Write-Warn "Could not find Python user Scripts directory. You may need to add it to PATH manually to run 'blitz'."
+    Write-Warn "Could not find Python user Scripts directory. You may need to add it to PATH manually to run blitz."
 }
 
-# ── Run ───────────────────────────────────────────────────────────────────────
+# ── Check installed Blitz version ───────────────────────────────────────────────
 
-Write-Step "Patching Blitz"
-& blitz
+Write-Step "Checking Blitz installation"
+$blitzInstalled = $false
+$blitzVersion   = $null
+
+$asarPaths = @(
+    Join-Path $env:LOCALAPPDATA "Programs\Blitz\resources\app.asar"
+)
+
+foreach ($asarPath in $asarPaths) {
+    if (Test-Path $asarPath) {
+        $blitzInstalled = $true
+        $status = & blitz status 2>$null
+        if ($status -match "Blitz version:\s+([\d.]+)") {
+            $blitzVersion = $Matches[1]
+        }
+        break
+    }
+}
+
+if (-not $blitzInstalled) {
+    Write-Warn "Blitz is not installed. Will download and install."
+    $needsInstall = $true
+} elseif ($blitzVersion) {
+    Write-Ok "Blitz already installed: version $blitzVersion"
+    $needsInstall = $false
+} else {
+    Write-Warn "Blitz installed but version could not be detected. Will patch anyway."
+    $needsInstall = $false
+}
+
+# ── Install Blitz if needed ─────────────────────────────────────────────────────
+
+if ($needsInstall) {
+    Write-Step "Installing Blitz"
+    $urlOut = & $PyCmd -c "
+import requests, re
+r = requests.get('https://blitz-main.blitz.gg/latest.yml', timeout=15)
+m = re.search(r'^path:\s*(\S+\.exe)', r.text, re.MULTILINE)
+print('https://blitz-main.blitz.gg/' + m.group(1).strip())
+" 2>$null
+    if ($urlOut) {
+        $installerUrl = $urlOut.Trim()
+        Write-Ok "Downloading Blitz installer from $installerUrl"
+        $installer = Join-Path $env:TEMP "Blitz-Installer.exe"
+        iwr -useb $installerUrl -OutFile $installer
+        & blitz install "$installer"
+        Write-Ok "Blitz installed"
+    } else {
+        Write-Warn "Could not determine installer URL. Running blitz install directly."
+        & blitz install
+    }
+} else {
+    Write-Step "Skipping Blitz install (already present)"
+}
+
+# ── Auto-configure Pro patches ──────────────────────────────────────────────────
+
+Write-Step "Configuring Pro patches"
+$configDir = Join-Path $env:USERPROFILE ".config\blitz-unlock"
+if (-not (Test-Path $configDir)) {
+    New-Item -ItemType Directory -Path $configDir -Force | Out-Null
+}
+$configPath = Join-Path $configDir "config.yaml"
+$configContent = "enabled_patches:`n  - pro-subscriber`n  - cdp-ad-block`n  - remove-ad-slots`ndisabled_patches:`n  - cdp-pro-subscriber"
+$configContent | Set-Content $configPath
+Write-Ok "Config written to $configPath"
+
+# ── Apply patches ───────────────────────────────────────────────────────────────
+
+Write-Step "Applying patches to Blitz"
+& blitz patch --config $configPath
+if ($LASTEXITCODE -eq 0) {
+    Write-Ok "Patching complete - Blitz Pro features are now active."
+} else {
+    Write-Fail "Patching failed. Run blitz patch --config $configPath --verbose for details."
+}
 
 Write-Host ""
-Write-Host "  blitz              Re-download, install, and patch Blitz" -ForegroundColor DarkGray
-Write-Host "  blitz patch        Patch an existing Blitz installation" -ForegroundColor DarkGray
-Write-Host "  blitz patch <file> Patch using a local Blitz installer"  -ForegroundColor DarkGray
-Write-Host "  blitz status       Show installation and version status"   -ForegroundColor DarkGray
-Write-Host "  blitz rollback     Roll back to the last backup snapshot"  -ForegroundColor DarkGray
+Write-Host "  blitz status       Show installation and version status" -ForegroundColor DarkGray
+Write-Host "  blitz rollback     Roll back to the last backup snapshot" -ForegroundColor DarkGray
 Write-Host ""

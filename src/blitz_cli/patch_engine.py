@@ -233,17 +233,29 @@ def apply_patch(src: Path, patch: Patch) -> None:
     logger.info("Applied patch '%s' to %s", patch.name, patch.file)
 
 
-def apply_all_patches(src: Path, patches: List[Patch]) -> None:
+def apply_all_patches(src: Path, patches: List[Patch]) -> List[str]:
     """Apply a list of patches in order.
 
-    Raises:
-        PatchError: If any patch fails to apply.
+    Patches that fail to apply are skipped with a warning; remaining patches
+    continue to be applied. Returns a list of patch names that failed.
     """
     if not patches:
         logger.info("No patches to apply")
-        return
+        return []
 
     logger.info("Applying %d patch(es) ...", len(patches))
+    failed: List[str] = []
     for patch in patches:
-        apply_patch(src, patch)
-    logger.info("All patches applied successfully")
+        try:
+            apply_patch(src, patch)
+        except PatchError as exc:
+            logger.warning("Patch '%s' skipped: %s", patch.name, exc)
+            failed.append(patch.name)
+    if failed:
+        logger.warning("%d patch(es) skipped: %s", len(failed), ", ".join(failed))
+    logger.info(
+        "Patch application complete (%d applied, %d skipped).",
+        len(patches) - len(failed),
+        len(failed),
+    )
+    return failed

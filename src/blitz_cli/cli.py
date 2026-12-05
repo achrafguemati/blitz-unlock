@@ -51,11 +51,11 @@ logger = get_logger()
 # Blitz versions known to be compatible with the included patches.
 SUPPORTED_BLITZ_VERSIONS = ["1.4.2", "1.4.3"]
 
-# Files to back up before patching.
-BACKUP_FILES_RELATIVE = [
-    "resources/app.asar",
-    "resources/binaries/index.node",
-    "resources/binaries/blitz_core.node",
+# Files to back up before patching (attribute names on BlitzPlatformPaths).
+BACKUP_FILES_ATTRS = [
+    "asar",
+    "index_node",
+    "blitz_core_node",
 ]
 
 
@@ -355,7 +355,7 @@ def run_patch_on_installed(
     backup_dir = paths.app_dir.parent / ".blitz-cli-backups"
     backup_mgr = BackupManager(backup_dir)
     if not config.no_backup:
-        files_to_backup = [getattr(paths, a) for a in BACKUP_FILES_RELATIVE]
+        files_to_backup = [getattr(paths, a) for a in BACKUP_FILES_ATTRS]
         files_to_backup = [f for f in files_to_backup if f.exists()]
         if files_to_backup:
             backup_mgr.create_snapshot(
