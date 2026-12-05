@@ -11,7 +11,7 @@ import sys
 from logging import Logger
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from typing import Optional
+from typing import IO, Optional
 
 try:
     import pythonjsonlogger.jsonlogger as jsonlogger  # type: ignore[import-not-found]
@@ -29,6 +29,7 @@ def setup_logging(
     level: int = _DEFAULT_LEVEL,
     log_file: Optional[Path] = None,
     json_logs: bool = False,
+    stream: Optional[IO[str]] = None,
 ) -> Logger:
     """Configure and return the blitz-cli logger.
 
@@ -36,6 +37,8 @@ def setup_logging(
         level: Logging level (default INFO).
         log_file: Optional path to a rotating log file.
         json_logs: Emit JSON lines to the log file when true.
+        stream: Console stream. Defaults to stdout; JSON commands pass stderr
+            so command output stays machine-readable.
 
     Returns:
         The configured :class:`logging.Logger`.
@@ -48,7 +51,7 @@ def setup_logging(
     logger.handlers.clear()
 
     # Console handler — always human readable.
-    console_handler = logging.StreamHandler(sys.stdout)
+    console_handler = logging.StreamHandler(stream if stream is not None else sys.stdout)
     console_handler.setLevel(level)
     console_formatter = logging.Formatter(fmt=_LOG_FORMAT, datefmt=_DATE_FORMAT)
     console_handler.setFormatter(console_formatter)

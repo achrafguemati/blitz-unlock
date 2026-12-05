@@ -1,18 +1,23 @@
 """ASAR archive management for Blitz customization.
 
-Handles extraction, patching, and repacking of Electron ``app.asar`` archives
-with preservation of unpacked native modules and idempotent operation.
+The module keeps all binary-format knowledge in one place: header parsing,
+extraction, and transactional repacking.  A repack never writes directly over
+the live ``app.asar``; it builds a sibling archive first, validates the
+unpacked-file flags, and only then swaps the files into place.  If anything
+fails, the previous archive and ``app.asar.unpacked`` directory remain usable.
 """
 
 from __future__ import annotations
 
+import filecmp
 import json
+import os
 import shutil
 import struct
 import subprocess
 from collections import defaultdict
 from pathlib import Path
-from typing import Set, Tuple
+from typing import Iterable, Optional, Set, Tuple
 
 from .exceptions import ASARError, DependencyError
 from .logging import get_logger
@@ -23,6 +28,10 @@ logger = get_logger()
 # requires a newer Node.js than the user has, which would break patching at the
 # worst possible moment. 3.4.x supports Node.js 18+ and the CLI flags used here.
 ASAR_CLI = "@electron/asar@3.4.1"
+
+ASAR_PREFIX_SIZE = 16
+MAX_HEADER_SIZE = 64 * 1024 * 1024
+DEFAULT_ASAR_TIMEOUT = 600
 
 
 def require_node_tools() -> Tuple[str, str, str]:
@@ -54,6 +63,78 @@ def require_node_tools() -> Tuple[str, str, str]:
     return (node_path, npm_path, npx_path)
 
 
+def read_asar_header(asar_path: Path) -> Tuple[dict, int]:
+    """Read and parse the JSON header of an ASAR archive.
+
+    The ASAR binary layout is:
+
+    * bytes 0-11: placeholder
+    * bytes 12-15: header length as uint32 little-endian
+    * bytes 16+: UTF-8 JSON header
+
+    The header is read using its declared length instead of a fixed buffer, so
+    large Electron archives do not fail merely because their file index is
+    bigger than one megabyte.
+
+    Returns:
+        ``(header_dict, header_len)``.
+
+    Raises:
+        ASARError: If the file cannot be read or the header is malformed.
+    """
+    try:
+        file_size = asar_path.stat().st_size
+        with asar_path.open("rb") as f:
+            prefix = f.read(ASAR_PREFIX_SIZE)
+            if len(prefix) < ASAR_PREFIX_SIZE:
+                raise ASARError(
+                    f"ASAR file too small to contain header: {asar_path}",
+                    detail=f"Read {len(prefix)} bytes, need at least {ASAR_PREFIX_SIZE}",
+                )
+            header_len = struct.unpack_from("<I", prefix, 12)[0]
+            if header_len == 0:
+                raise ASARError(
+                    f"ASAR header is empty: {asar_path}",
+                    detail="The archive declares a zero-length header",
+                )
+            if header_len > MAX_HEADER_SIZE:
+                raise ASARError(
+                    f"ASAR header is unexpectedly large: {asar_path}",
+                    detail=f"Declared {header_len} bytes (limit {MAX_HEADER_SIZE})",
+                )
+            if ASAR_PREFIX_SIZE + header_len > file_size:
+                raise ASARError(
+                    f"ASAR header extends past end of file: {asar_path}",
+                    detail=(
+                        f"Header needs {ASAR_PREFIX_SIZE + header_len} bytes, "
+                        f"file has {file_size}"
+                    ),
+                )
+            f.seek(ASAR_PREFIX_SIZE)
+            header_bytes = f.read(header_len)
+    except ASARError:
+        raise
+    except OSError as exc:
+        raise ASARError(
+            f"Cannot read ASAR file: {asar_path}",
+            detail=str(exc),
+        ) from exc
+
+    try:
+        header = json.loads(header_bytes)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ASARError(
+            f"Malformed ASAR header in {asar_path}",
+            detail=str(exc),
+        ) from exc
+    if not isinstance(header, dict):
+        raise ASARError(
+            f"Malformed ASAR header in {asar_path}",
+            detail="Header root is not a JSON object",
+        )
+    return header, header_len
+
+
 def parse_asar_header(asar_path: Path) -> Tuple[Set[str], Set[str]]:
     """Parse an ASAR archive header.
 
@@ -63,30 +144,7 @@ def parse_asar_header(asar_path: Path) -> Tuple[Set[str], Set[str]]:
     Raises:
         ASARError: If the file cannot be read or parsed.
     """
-    try:
-        with asar_path.open("rb") as f:
-            header_block = f.read(1024 * 1024)
-    except OSError as exc:
-        raise ASARError(
-            f"Cannot read ASAR file: {asar_path}",
-            detail=str(exc),
-        ) from exc
-
-    if len(header_block) < 16:
-        raise ASARError(
-            f"ASAR file too small to contain header: {asar_path}",
-            detail=f"Read {len(header_block)} bytes, need at least 16",
-        )
-
-    try:
-        json_len = struct.unpack_from("<I", header_block, 12)[0]
-        header_json = header_block[16 : 16 + json_len]
-        header = json.loads(header_json)
-    except (struct.error, json.JSONDecodeError, IndexError) as exc:
-        raise ASARError(
-            f"Malformed ASAR header in {asar_path}",
-            detail=str(exc),
-        ) from exc
+    header, _header_len = read_asar_header(asar_path)
 
     all_files: Set[str] = set()
     unpacked: Set[str] = set()
@@ -103,6 +161,86 @@ def parse_asar_header(asar_path: Path) -> Tuple[Set[str], Set[str]]:
 
     walk(header)
     return all_files, unpacked
+
+
+def validate_asar(path: Path) -> int:
+    """Validate that every packed file entry stays inside the archive.
+
+    A truncated or interrupted ``asar pack`` can leave a syntactically valid
+    header whose offsets point past the end of the file. Electron would then
+    crash while starting. Checking bounds before the live swap turns that into
+    a clean, recoverable error.
+
+    Returns:
+        Number of packed file entries checked.
+
+    Raises:
+        ASARError: If any entry is out of bounds.
+    """
+    header, header_len = read_asar_header(path)
+    data_start = ASAR_PREFIX_SIZE + header_len
+    try:
+        archive_size = path.stat().st_size
+    except OSError as exc:
+        raise ASARError(f"Cannot read ASAR file: {path}", detail=str(exc)) from exc
+
+    checked = 0
+
+    def walk(node: dict) -> None:
+        nonlocal checked
+        for name, entry in node.get("files", {}).items():
+            if not isinstance(entry, dict):
+                raise ASARError(
+                    f"Malformed ASAR entry in {path}",
+                    detail=f"Entry {name!r} is not an object",
+                )
+            if "files" in entry:
+                walk(entry)
+                continue
+            if entry.get("unpacked") or "link" in entry:
+                continue
+            try:
+                offset = int(entry.get("offset", 0))
+                size = int(entry.get("size", 0))
+            except (TypeError, ValueError) as exc:
+                raise ASARError(
+                    f"Malformed ASAR entry in {path}",
+                    detail=f"Entry {name!r} has a non-numeric offset or size",
+                ) from exc
+            if offset < 0 or size < 0 or data_start + offset + size > archive_size:
+                raise ASARError(
+                    f"ASAR entry is out of bounds in {path}",
+                    detail=(
+                        f"{name}: offset={offset} size={size} "
+                        f"data_start={data_start} archive={archive_size}"
+                    ),
+                )
+            checked += 1
+
+    walk(header)
+    return checked
+
+
+def _tree_files(root: Path) -> dict[str, Path]:
+    return {path.relative_to(root).as_posix(): path for path in root.rglob("*") if path.is_file()}
+
+
+def _trees_equal(left: Path, right: Path) -> bool:
+    """Return True when two directory trees contain identical files."""
+    left_files = _tree_files(left)
+    right_files = _tree_files(right)
+    if set(left_files) != set(right_files):
+        return False
+    for rel, left_path in left_files.items():
+        right_path = right_files[rel]
+        try:
+            if left_path.stat().st_size != right_path.stat().st_size:
+                return False
+        except OSError:
+            return False
+        if not filecmp.cmp(left_path, right_path, shallow=False):
+            return False
+    return True
 
 
 def derive_unpack_glob(all_files: Set[str], unpacked: Set[str]) -> str:
@@ -161,89 +299,204 @@ def derive_unpack_glob(all_files: Set[str], unpacked: Set[str]) -> str:
     return "{" + ",".join(minimal) + "}"
 
 
-def extract_asar(src: Path, dest: Path, node_path: str, npx_path: str) -> None:
-    """Extract an ASAR archive to a directory.
-
-    Raises:
-        ASARError: If extraction fails.
-    """
-    dest.mkdir(parents=True, exist_ok=True)
+def _run_asar(command: list[str], action: str, timeout: int) -> None:
     try:
         subprocess.run(
-            [npx_path, "--yes", ASAR_CLI, "extract", str(src), str(dest)],
+            command,
             check=True,
             capture_output=True,
             stdin=subprocess.DEVNULL,
+            timeout=timeout,
         )
+    except subprocess.TimeoutExpired as exc:
+        raise ASARError(
+            f"{action} timed out after {timeout}s",
+            detail="Check your network connection and Node.js installation",
+        ) from exc
     except subprocess.CalledProcessError as exc:
         raise ASARError(
-            f"Failed to extract ASAR: {src}",
+            f"{action} failed",
             detail=exc.stderr.decode("utf-8", errors="replace") if exc.stderr else str(exc),
         ) from exc
     except FileNotFoundError as exc:
         raise ASARError(
-            f"npx not found or not executable: {npx_path}",
+            "npx not found or not executable",
             detail=str(exc),
         ) from exc
+
+
+def extract_asar(
+    src: Path,
+    dest: Path,
+    npx_path: str,
+    *,
+    timeout: int = DEFAULT_ASAR_TIMEOUT,
+) -> None:
+    """Extract an ASAR archive to a directory.
+
+    Raises:
+        ASARError: If extraction fails or times out.
+    """
+    dest.mkdir(parents=True, exist_ok=True)
+    _run_asar(
+        [npx_path, "--yes", ASAR_CLI, "extract", str(src), str(dest)],
+        f"Failed to extract ASAR: {src}",
+        timeout,
+    )
+
+
+def _remove_tree(path: Path) -> None:
+    try:
+        if path.is_dir():
+            shutil.rmtree(path)
+        elif path.exists():
+            path.unlink()
+    except OSError as exc:  # pragma: no cover - best effort cleanup
+        logger.debug("Could not remove temporary path %s: %s", path, exc)
+
+
+def _restore_unpacked(live_unpacked: Path, backup_unpacked: Path) -> None:
+    """Put the original unpacked directory back after a failed swap."""
+    if not backup_unpacked.exists():
+        return
+    try:
+        _remove_tree(live_unpacked)
+        os.replace(backup_unpacked, live_unpacked)
+    except OSError as exc:  # pragma: no cover - best effort recovery
+        logger.error("Could not restore %s from %s: %s", live_unpacked, backup_unpacked, exc)
 
 
 def repack_asar(
     src: Path,
     out: Path,
     unpack_glob: str,
-    node_path: str,
-    npm_path: str,
     npx_path: str,
-    preserve_unpacked: bool = True,
+    *,
+    expected_unpacked: Optional[Iterable[str]] = None,
+    timeout: int = DEFAULT_ASAR_TIMEOUT,
 ) -> None:
-    """Repack a directory into an ASAR archive.
+    """Repack a directory into an ASAR archive transactionally.
 
-    Uses the ``@electron/asar`` CLI (``asar pack``) which is more reliable
-    across Node.js versions than the ``createPackageWithOptions`` API.
+    The archive is built next to ``out``, checked for header/offset integrity,
+    and only then renamed over the live file.  An identical
+    ``app.asar.unpacked`` tree is left untouched; a changed tree is swapped
+    with a rollback copy. A crash or failed pack cannot leave Electron with a
+    truncated archive.
 
-    Optionally preserves installer-placed ``app.asar.unpacked/`` files so that
-    native modules keep their original security attributes on Windows.
+    Args:
+        src: Directory containing the patched application files.
+        out: Final ``app.asar`` path.
+        unpack_glob: Single glob describing files that must stay unpacked.
+        npx_path: Path to ``npx``.
+        expected_unpacked: Optional set of unpacked paths the finished archive
+            must contain.  A mismatch aborts before the live archive is touched.
+        timeout: Maximum time for the pack command.
 
     Raises:
-        ASARError: If repacking fails.
+        ASARError: If packing, validation, or the final swap fails.
     """
-    unpacked_dir = out.parent / (out.name + ".unpacked")
-    backup_dir = out.parent / (out.name + ".unpacked.bak")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    suffix = f".{os.getpid()}.new"
+    tmp_out = out.with_name(f".{out.name}{suffix}")
+    tmp_unpacked = tmp_out.with_name(tmp_out.name + ".unpacked")
+    live_unpacked = out.with_name(out.name + ".unpacked")
+    backup_unpacked = out.with_name(out.name + ".unpacked.old")
 
-    if preserve_unpacked and unpacked_dir.exists():
-        if backup_dir.exists():
-            shutil.rmtree(backup_dir, ignore_errors=True)
-        shutil.copytree(unpacked_dir, backup_dir)
+    _remove_tree(tmp_out)
+    _remove_tree(tmp_unpacked)
+    _remove_tree(backup_unpacked)
+
+    unpack_args: list[str] = []
+    if unpack_glob:
+        # ``asar pack`` accepts exactly one ``--unpack`` glob. Brace patterns
+        # like "{**/a/**,**/b/**}" are expanded by minimatch, so the whole
+        # expression must be passed as a single argument. Splitting it into
+        # multiple ``--unpack`` flags silently drops all but the last pattern,
+        # which packs native modules into the archive and makes Electron crash
+        # when it extracts them to a temp directory.
+        unpack_args = ["--unpack", unpack_glob]
+
+    command = [
+        npx_path,
+        "--yes",
+        ASAR_CLI,
+        "pack",
+        str(src),
+        str(tmp_out),
+    ] + unpack_args
+
+    _run_asar(command, f"Failed to repack ASAR to {out}", timeout)
+
+    if not tmp_out.exists():
+        _remove_tree(tmp_unpacked)
+        raise ASARError(
+            f"ASAR pack reported success but produced no archive: {tmp_out}",
+            detail="The @electron/asar CLI did not create the expected output file",
+        )
 
     try:
-        # ``asar pack`` accepts exactly one ``--unpack`` glob. Brace
-        # patterns like "{**/a/**,**/b/**}" are expanded by minimatch, so
-        # the whole expression must be passed as a single argument.
-        # Splitting it into multiple ``--unpack`` flags silently drops all
-        # but the last pattern, which packs native modules into the archive
-        # and makes Electron crash when it extracts them to a temp dir.
-        unpack_args: list[str] = []
-        if unpack_glob:
-            unpack_args = ["--unpack", unpack_glob]
+        _all_files, actual_unpacked = parse_asar_header(tmp_out)
+        validate_asar(tmp_out)
+        if expected_unpacked is not None:
+            expected = set(expected_unpacked)
+            if actual_unpacked != expected:
+                missing = sorted(expected - actual_unpacked)
+                extra = sorted(actual_unpacked - expected)
+                detail_parts = []
+                if missing:
+                    detail_parts.append(f"missing: {', '.join(missing[:3])}")
+                if extra:
+                    detail_parts.append(f"unexpected: {', '.join(extra[:3])}")
+                raise ASARError(
+                    "Repacked ASAR has different unpacked-file flags",
+                    detail="; ".join(detail_parts) or "unpacked set changed",
+                )
+    except Exception:
+        _remove_tree(tmp_out)
+        _remove_tree(tmp_unpacked)
+        raise
 
-        cmd = [
-            npx_path,
-            "--yes",
-            ASAR_CLI,
-            "pack",
-            str(src),
-            str(out),
-        ] + unpack_args
+    # The patcher only changes files inside the archive. When the generated
+    # unpacked tree is byte-identical to the live one, leave the live directory
+    # alone. This removes the only multi-step swap window in the common case.
+    reuse_live_unpacked = (
+        tmp_unpacked.is_dir()
+        and live_unpacked.is_dir()
+        and _trees_equal(tmp_unpacked, live_unpacked)
+    )
+    if reuse_live_unpacked:
+        _remove_tree(tmp_unpacked)
 
-        subprocess.run(cmd, check=True, capture_output=True, stdin=subprocess.DEVNULL)
-    except subprocess.CalledProcessError as exc:
+    swapped_unpacked = False
+    try:
+        if tmp_unpacked.exists():
+            if live_unpacked.exists():
+                os.replace(live_unpacked, backup_unpacked)
+            os.replace(tmp_unpacked, live_unpacked)
+            swapped_unpacked = True
+        elif expected_unpacked and set(expected_unpacked) and not live_unpacked.is_dir():
+            raise ASARError(
+                "Repacked ASAR did not produce an unpacked directory",
+                detail=f"Expected unpacked files under {live_unpacked}",
+            )
+
+        os.replace(tmp_out, out)
+    except ASARError:
+        if swapped_unpacked:
+            _restore_unpacked(live_unpacked, backup_unpacked)
+        _remove_tree(tmp_out)
+        _remove_tree(tmp_unpacked)
+        raise
+    except OSError as exc:
+        if swapped_unpacked:
+            _restore_unpacked(live_unpacked, backup_unpacked)
+        _remove_tree(tmp_out)
+        _remove_tree(tmp_unpacked)
         raise ASARError(
-            f"Failed to repack ASAR to {out}",
-            detail=exc.stderr.decode("utf-8", errors="replace") if exc.stderr else str(exc),
+            f"Could not replace live ASAR: {out}",
+            detail=str(exc),
         ) from exc
-    finally:
-        if preserve_unpacked and backup_dir.exists():
-            if unpacked_dir.exists():
-                shutil.rmtree(unpacked_dir, ignore_errors=True)
-            shutil.copytree(backup_dir, unpacked_dir)
-            shutil.rmtree(backup_dir, ignore_errors=True)
+
+    _remove_tree(backup_unpacked)
+    _remove_tree(tmp_unpacked)
+    logger.info("Repacked ASAR atomically: %s", out.name)

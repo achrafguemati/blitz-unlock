@@ -1,6 +1,6 @@
-"""Custom exceptions for blitz-cli.
+"""Custom exceptions for blitz-unlock.
 
-Every error raised by blitz-cli should be a subclass of BlitzCLIError so
+Every error raised by blitz-unlock should be a subclass of BlitzCLIError so
 callers can catch all project-specific errors with a single ``except``.
 """
 

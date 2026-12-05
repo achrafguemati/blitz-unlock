@@ -2,6 +2,76 @@
 
 All notable changes to blitz-unlock are documented in this file.
 
+## [2.4.0] — 2026-12-06
+
+### Added
+- `blitz doctor` for installation, dependency, backup, disk, and network
+  diagnostics, with `--json` and `--offline`.
+- `blitz status --json`, `blitz patches --json`, `blitz config --json`, and
+  `blitz --version` for scripting and support.
+- `BLITZ_CLI_BLITZ_DIR` overrides Blitz's install directory, for portable
+  installs and isolated testing.
+- Automatic launch verification after `blitz patch` and `blitz upgrade`. A
+  build that does not stay running is rolled back and the rollback itself is
+  verified. `--no-verify` opts out. If the restored build still does not start,
+  the command exits non-zero instead of reporting a successful upgrade.
+- Verified Blitz installer downloads: the update feed's SHA-512 digest and
+  size are enforced before execution, with an HTTPS host allowlist, bounded
+  manifest reads, and streaming writes to a temporary file.
+- Post-install version verification: an update only counts as installed when
+  the version on disk matches the version published in Blitz's feed.
+
+### Changed
+- `install.sh` now prefers the release wheel over cloning `main`, verifies it
+  against `SHA256SUMS.txt`, and keeps a source fallback for unavailable release
+  assets. It can also install the package without `git` when the wheel is
+  available.
+- `install.bat` verifies `blitz-unlock-wheel.zip` against the release's
+  `SHA256SUMS.txt` before installing it, and no longer launches Blitz twice:
+  the CLI's built-in post-patch launch verification and rollback are used
+  directly.
+- `--dry-run` now guarantees that Blitz is not killed, no backup is written,
+  no installer is downloaded, and no Blitz file is modified.
+- Backups are written atomically, listing snapshots no longer creates
+  directories, and restore requires an explicit target directory.
+- `app.asar` replacement is transactional. The new archive is checked for
+  header and file-offset integrity before the live file is swapped, and an
+  unchanged `app.asar.unpacked` tree is left in place.
+- The pristine `app.asar.orig` is version-gated: a patched or unknown-version
+  backup is never restored over the live build.
+- Blitz's Windows install is discovered through the uninstall registry as well
+  as the standard folders; macOS/Linux cached native modules are found in
+  their platform data directories.
+- Process cleanup targets the installation path instead of the bare word
+  `blitz`, so the CLI cannot terminate itself on Linux.
+- macOS signatures are re-applied after every restore, rollback, or repack.
+- Configuration loading uses `tomllib` on Python 3.11+ and `tomli` only on
+  older versions; config writes are atomic.
+- Version comparison now implements SemVer prerelease precedence, while build
+  metadata is ignored for equality and hashing.
+- Patch paths reject absolute paths and traversal, and JSON commands write
+  machine-readable output without log prefixes.
+- Patch version bumped to 2.4.0.
+
+### Fixed
+- Update manifests that are oversized, non-UTF-8, or point at an untrusted
+  host fail closed with a clear error instead of being partially used.
+- Installer filenames from the update feed cannot escape the temporary
+  download directory.
+- A truncated repack, malformed ASAR entry, or failed unpacked-tree swap can
+  no longer leave a live archive that Electron cannot start.
+- Snapshot manifests with malformed entries or unsafe paths are rejected, and
+  corrupted snapshots cannot be restored.
+- `blitz rollback` re-signs the macOS bundle and refreshes cached native
+  modules so the restored install launches.
+
+### Security
+- Added regression coverage for verified downloads, update-feed validation,
+  atomic repacking, dry-run side effects, pristine-backup gating, manifest
+  path handling, rollback safety, launch verification, and SemVer semantics.
+- Release checks now include the badge generator check and the expanded test
+  suite (102 tests).
+
 ## [2.3.1] — 2026-12-05
 
 ### Added
@@ -130,5 +200,6 @@ All notable changes to blitz-unlock are documented in this file.
 - PowerShell 5.1 compatibility (no ternary operator)
 
 ### Removed
-- All licensing/security-control bypass functionality from original `blitz-cli`
+- The original project's bundled licensing/security-control bypass binaries;
+  patches are now explicit, auditable JSON files
 - `curl | bash` / `iwr | iex` remote script execution

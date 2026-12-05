@@ -1,8 +1,8 @@
-"""blitz-cli — Customization tool for the Blitz desktop client.
+"""blitz-unlock — customization tool for the Blitz desktop client.
 
-Provides UI customization and user-preference patches for the Blitz
-Electron desktop application. Does not bypass authentication, licensing,
-or security controls.
+Provides local feature, UI, and privacy patches for the Blitz Electron
+application. It changes only files on the user's machine; it does not modify
+Blitz servers, payment systems, or other accounts.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from typing import Any
 from .exceptions import BlitzCLIError
 from .version import BlitzVersion
 
-__version__ = "2.3.1"
+__version__ = "2.4.0"
 __all__ = ["main", "BlitzCLIError", "BlitzVersion", "__version__"]
 
 

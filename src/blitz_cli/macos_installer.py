@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import plistlib
 import shutil
 import subprocess
@@ -26,6 +27,7 @@ def install_macos_dmg(dmg_path: Path, app_dir: Path) -> None:
         VerificationError: If mount, copy, or detach fails.
     """
     hdiutil = require_command("hdiutil")
+    mount_point: Optional[str] = None
 
     logger.info("Mounting disk image %s ...", dmg_path.name)
     try:
@@ -33,13 +35,21 @@ def install_macos_dmg(dmg_path: Path, app_dir: Path) -> None:
             [hdiutil, "attach", str(dmg_path), "-nobrowse", "-noverify", "-plist"],
             capture_output=True,
             check=True,
+            timeout=180,
         )
     except subprocess.CalledProcessError as exc:
         raise VerificationError(
             f"Failed to mount disk image: {dmg_path}",
             detail=exc.stderr.decode("utf-8", errors="replace") if exc.stderr else str(exc),
         ) from exc
+    except subprocess.TimeoutExpired as exc:
+        raise VerificationError(
+            f"Timed out mounting disk image: {dmg_path}",
+            detail=f"hdiutil did not finish within {exc.timeout}s",
+        ) from exc
 
+    staging_dir = app_dir.with_name(app_dir.name + ".blitz-new")
+    old_dir = app_dir.with_name(app_dir.name + ".blitz-old")
     try:
         stdout = result.stdout
         xml_start = stdout.find(b"<?xml")
@@ -48,7 +58,7 @@ def install_macos_dmg(dmg_path: Path, app_dir: Path) -> None:
         if xml_start > 0:
             stdout = stdout[xml_start:]
         info = plistlib.loads(stdout)
-        mount_point: Optional[str] = next(
+        mount_point = next(
             (e["mount-point"] for e in info["system-entities"] if "mount-point" in e),
             None,
         )
@@ -65,18 +75,30 @@ def install_macos_dmg(dmg_path: Path, app_dir: Path) -> None:
                 detail=f"Expected at {app_src}",
             )
 
+        for path in (staging_dir, old_dir):
+            if path.exists():
+                shutil.rmtree(path)
+        logger.info("Copying Blitz.app to a staging directory")
+        shutil.copytree(app_src, staging_dir)
         if app_dir.exists():
-            logger.info("Removing existing Blitz.app at %s", app_dir)
-            shutil.rmtree(app_dir)
-
-        logger.info("Copying Blitz.app to %s", app_dir)
-        shutil.copytree(app_src, app_dir)
+            os.replace(app_dir, old_dir)
+        try:
+            os.replace(staging_dir, app_dir)
+        except OSError:
+            if old_dir.exists() and not app_dir.exists():
+                os.replace(old_dir, app_dir)
+            raise
+        if old_dir.exists():
+            shutil.rmtree(old_dir, ignore_errors=True)
     finally:
+        if staging_dir.exists():
+            shutil.rmtree(staging_dir, ignore_errors=True)
         logger.info("Detaching disk image ...")
         if mount_point is not None:
             subprocess.run(
                 [hdiutil, "detach", mount_point, "-quiet"],
                 capture_output=True,
+                timeout=60,
             )
 
 

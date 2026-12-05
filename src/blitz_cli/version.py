@@ -2,31 +2,34 @@
 
 Reads the Blitz application version from ``package.json`` inside the ASAR
 archive, enabling version gating so patches are only applied to known,
-compatible builds.
-
-ASAR archives are *not* standard zip files — they use a custom header format.
-We parse the header directly and read ``package.json`` from the data area
-using its recorded offset and size.
+compatible builds.  ASAR header parsing lives in :mod:`blitz_cli.asar` so the
+format is implemented once.
 """
 
 from __future__ import annotations
 
 import json
 import re
-import struct
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional, Tuple, cast
+from typing import Optional, Sequence, cast
 
+from .asar import read_asar_header
 from .exceptions import ASARError, VersionError
 from .logging import get_logger
 
 logger = get_logger()
 
+_VERSION_RE = re.compile(
+    r"^(?P<major>\d+)\.(?P<minor>\d+)\.(?P<patch>\d+)"
+    r"(?:-(?P<prerelease>[0-9A-Za-z.-]+))?"
+    r"(?:\+(?P<build>[0-9A-Za-z.-]+))?$"
+)
+
 
 @dataclass(frozen=True)
 class BlitzVersion:
-    """Parsed Blitz application version."""
+    """Parsed Blitz application version with SemVer-style precedence."""
 
     major: int
     minor: int
@@ -35,91 +38,71 @@ class BlitzVersion:
     build: Optional[str] = None
 
     @property
-    def release_tuple(self) -> tuple:
+    def release_tuple(self) -> tuple[int, int, int]:
         return (self.major, self.minor, self.patch)
+
+    @property
+    def _precedence_key(self) -> tuple:
+        """Return a key that orders prereleases before stable releases."""
+        if not self.prerelease:
+            return (1,)
+        parts: list[tuple[int, object]] = []
+        for part in self.prerelease.split("."):
+            if part.isdigit():
+                parts.append((0, int(part)))
+            else:
+                parts.append((1, part))
+        return (0, tuple(parts))
 
     @classmethod
     def parse(cls, version_string: str) -> "BlitzVersion":
-        """Parse a version string like ``1.4.2`` or ``1.4.2-beta.1``."""
-        v = version_string.strip()
-        build = None
-        prerelease = None
-        if "+" in v:
-            v, build = v.split("+", 1)
-        if "-" in v:
-            v, prerelease = v.split("-", 1)
-        parts = v.split(".")
-        if len(parts) != 3:
+        """Parse a version string such as ``3.0.35`` or ``3.1.0-beta.1``.
+
+        Raises:
+            VersionError: If the string is not a valid version.
+        """
+        raw = str(version_string).strip()
+        match = _VERSION_RE.match(raw)
+        if match is None:
             raise VersionError(
                 f"Cannot parse Blitz version: {version_string!r}",
                 detail="Expected format MAJOR.MINOR.PATCH",
             )
-        try:
-            major, minor, patch = (int(p) for p in parts)
-        except ValueError as exc:
-            raise VersionError(
-                f"Cannot parse Blitz version: {version_string!r}",
-                detail=str(exc),
-            ) from exc
-        return cls(major=major, minor=minor, patch=patch, prerelease=prerelease, build=build)
+        return cls(
+            major=int(match.group("major")),
+            minor=int(match.group("minor")),
+            patch=int(match.group("patch")),
+            prerelease=match.group("prerelease"),
+            build=match.group("build"),
+        )
 
     def __str__(self) -> str:
-        s = f"{self.major}.{self.minor}.{self.patch}"
+        value = f"{self.major}.{self.minor}.{self.patch}"
         if self.prerelease:
-            s += f"-{self.prerelease}"
+            value += f"-{self.prerelease}"
         if self.build:
-            s += f"+{self.build}"
-        return s
+            value += f"+{self.build}"
+        return value
 
     def __lt__(self, other: "BlitzVersion") -> bool:
         if not isinstance(other, BlitzVersion):
             return NotImplemented
-        return self.release_tuple < other.release_tuple
+        return (self.release_tuple, self._precedence_key) < (
+            other.release_tuple,
+            other._precedence_key,
+        )
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, BlitzVersion):
             return NotImplemented
-        return self.release_tuple == other.release_tuple
-
-
-def _parse_asar_header_with_offsets(
-    asar_path: Path,
-) -> Tuple[dict, int]:
-    """Parse the ASAR header and return (header_dict, header_len).
-
-    The ASAR binary layout:
-      bytes 0-11:  placeholder (12 zero bytes)
-      bytes 12-15: header length as uint32 little-endian
-      bytes 16+:   UTF-8 JSON header
-
-    Raises:
-        ASARError: If the file cannot be read or the header is malformed.
-    """
-    try:
-        with asar_path.open("rb") as f:
-            header_block = f.read(1024 * 1024)
-    except OSError as exc:
-        raise ASARError(
-            f"Cannot read ASAR file: {asar_path}",
-            detail=str(exc),
-        ) from exc
-
-    if len(header_block) < 16:
-        raise ASARError(
-            f"ASAR file too small to contain header: {asar_path}",
-            detail=f"Read {len(header_block)} bytes, need at least 16",
+        # Build metadata does not affect SemVer precedence.
+        return (self.release_tuple, self._precedence_key) == (
+            other.release_tuple,
+            other._precedence_key,
         )
 
-    try:
-        header_len = struct.unpack_from("<I", header_block, 12)[0]
-        header = json.loads(header_block[16 : 16 + header_len])
-    except (struct.error, json.JSONDecodeError, IndexError) as exc:
-        raise ASARError(
-            f"Malformed ASAR header in {asar_path}",
-            detail=str(exc),
-        ) from exc
-
-    return header, header_len
+    def __hash__(self) -> int:
+        return hash((self.release_tuple, self._precedence_key))
 
 
 def _find_file_entry(
@@ -127,10 +110,7 @@ def _find_file_entry(
     target_name: str,
     prefix: str = "",
 ) -> Optional[dict]:
-    """Walk the ASAR header file tree to find a file entry by name.
-
-    Returns the entry dict (with ``size`` and ``offset``) or ``None``.
-    """
+    """Walk the ASAR header file tree to find a file entry by name."""
     for name, entry in node.get("files", {}).items():
         rel = f"{prefix}/{name}" if prefix else name
         if "files" in entry:
@@ -150,14 +130,11 @@ def _read_file_from_asar(
 ) -> Optional[bytes]:
     """Read a file's content from an ASAR archive's data area.
 
-    Args:
-        asar_path: Path to the ASAR file.
-        header: Parsed ASAR header dict.
-        header_len: Length of the header JSON in bytes.
-        target_name: Forward-slash relative path of the file to read.
-
     Returns:
         File content as bytes, or ``None`` if not found.
+
+    Raises:
+        ASARError: If the recorded offset or size points outside the archive.
     """
     entry = _find_file_entry(header, target_name)
     if entry is None:
@@ -167,11 +144,25 @@ def _read_file_from_asar(
 
     offset = int(entry.get("offset", 0))
     size = int(entry.get("size", 0))
+    data_start = 16 + header_len
+
+    try:
+        file_size = asar_path.stat().st_size
+    except OSError as exc:
+        raise ASARError(
+            f"Cannot read file '{target_name}' from ASAR: {asar_path}",
+            detail=str(exc),
+        ) from exc
+
+    if offset < 0 or size < 0 or data_start + offset + size > file_size:
+        raise ASARError(
+            f"Invalid entry bounds for '{target_name}' in {asar_path}",
+            detail=(f"offset={offset} size={size} data_start={data_start} file_size={file_size}"),
+        )
 
     try:
         with asar_path.open("rb") as f:
-            # Data area starts right after the header (byte 16 + header_len)
-            f.seek(16 + header_len + offset)
+            f.seek(data_start + offset)
             return f.read(size)
     except OSError as exc:
         raise ASARError(
@@ -183,33 +174,22 @@ def _read_file_from_asar(
 def read_blitz_version(asar_path: Path) -> Optional[BlitzVersion]:
     """Read the Blitz version from ``package.json`` inside an ASAR archive.
 
-    Parses the ASAR header directly (ASAR is not a standard zip file) and
-    reads ``package.json`` from the data area using its recorded offset.
-
     Returns:
         A :class:`BlitzVersion` if found, otherwise ``None``.
 
     Raises:
-        ASARError: If the ASAR cannot be read.
+        ASARError: If the ASAR or its ``package.json`` cannot be read.
         VersionError: If the version string is malformed.
     """
-    try:
-        header, header_len = _parse_asar_header_with_offsets(asar_path)
-    except ASARError:
-        raise
-
-    try:
-        raw = _read_file_from_asar(asar_path, header, header_len, "package.json")
-    except ASARError:
-        raise
-
+    header, header_len = read_asar_header(asar_path)
+    raw = _read_file_from_asar(asar_path, header, header_len, "package.json")
     if raw is None:
         return None
 
     try:
         text = raw.decode("utf-8")
         data = json.loads(text)
-        version_string = data.get("version")
+        version_string = data.get("version") if isinstance(data, dict) else None
     except (UnicodeDecodeError, json.JSONDecodeError):
         # package.json may contain garbage before/after, or be truncated.
         # Fall back to a regex scan for the "version" field.
@@ -220,24 +200,14 @@ def read_blitz_version(asar_path: Path) -> Optional[BlitzVersion]:
                 f"Malformed package.json inside ASAR: {asar_path}",
                 detail=str(exc),
             ) from exc
-        m = re.search(r'"version"\s*:\s*"([^"]+)"', text)
-        if not m:
+        match = re.search(r'"version"\s*:\s*"([^"]+)"', text)
+        if not match:
             raise ASARError(
                 f"Malformed package.json inside ASAR: {asar_path}",
                 detail="No 'version' field found",
             ) from None
-        version_string = m.group(1)
+        version_string = match.group(1)
 
-    if not version_string:
-        return None
-
-    try:
-        return BlitzVersion.parse(str(version_string))
-    except VersionError as exc:
-        raise ASARError(
-            f"Cannot parse Blitz version from ASAR: {asar_path}",
-            detail=str(exc),
-        ) from exc
     if not version_string:
         return None
 
@@ -252,17 +222,20 @@ def read_blitz_version(asar_path: Path) -> Optional[BlitzVersion]:
 
 def is_version_supported(
     version: Optional[BlitzVersion],
-    supported: list,
+    supported: Sequence[str],
 ) -> bool:
-    """Check whether a detected Blitz version is in the supported list.
-
-    ``supported`` is a list of version strings (e.g. ``["1.4.2", "1.4.3"]``).
-    Returns False if version is None or not in the list.
-    """
+    """Check whether a detected Blitz version is in the supported list."""
     if version is None:
         return False
     try:
-        supported_parsed = [BlitzVersion.parse(v) for v in supported]
+        supported_parsed = [BlitzVersion.parse(value) for value in supported]
     except VersionError:
         return False
     return version in supported_parsed
+
+
+__all__ = [
+    "BlitzVersion",
+    "is_version_supported",
+    "read_blitz_version",
+]

@@ -1,8 +1,8 @@
 """Patch engine: loads, validates, and applies JSON patches to extracted ASAR source.
 
 Patch files live in ``patches/`` and describe text-level modifications to
-Blitz's Electron source files. Only legitimate UI customization patches are
-supported — no authentication, licensing, or security-control bypasses.
+Blitz's Electron source files. Patches are restricted to the extracted tree and
+can only use the supported replace/insert operations.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from .logging import get_logger
 
 logger = get_logger()
 
-# Patch types that are considered legitimate customization (not security bypass).
+# Patch operations supported by the engine.
 ALLOWED_PATCH_TYPES = {"replace", "insert_after_regex"}
 
 
@@ -61,14 +61,21 @@ class Patch:
                 detail=f"Got: {file_path!r}",
             )
 
-        # Reject path traversal.
-        if ".." in Path(file_path).parts:
+        # Reject absolute paths and traversal outside the extracted ASAR.
+        parsed_path = Path(file_path)
+        if parsed_path.is_absolute() or ".." in parsed_path.parts:
             raise PatchError(
-                f"Patch '{name}' 'file' contains path traversal: {file_path}",
-                detail="Path traversal in patch definitions is prohibited",
+                f"Patch '{name}' 'file' must stay inside the extracted ASAR: {file_path}",
+                detail="Absolute paths and path traversal in patch definitions are prohibited",
             )
 
-        priority = int(data.get("priority", 0))
+        try:
+            priority = int(data.get("priority", 0))
+        except (TypeError, ValueError) as exc:
+            raise PatchError(
+                f"Patch '{name}' has invalid 'priority' field",
+                detail=str(exc),
+            ) from exc
         description = str(data.get("description", ""))
 
         if patch_type == "replace":
@@ -137,6 +144,11 @@ def load_patches(patches_dir: Path) -> List[Patch]:
                 f"Invalid JSON in patch file: {pf}",
                 detail=str(exc),
             ) from exc
+        except (OSError, UnicodeDecodeError) as exc:
+            raise PatchError(
+                f"Cannot read patch file: {pf}",
+                detail=str(exc),
+            ) from exc
         try:
             patch = Patch.from_dict(name, data)
         except PatchError:
@@ -165,6 +177,22 @@ def apply_patch(src: Path, patch: Patch) -> None:
             f"Target file not found for patch '{patch.name}': {target}",
             detail=f"Patch expects: {patch.file}",
         )
+
+    # A crafted ASAR could contain a symlink that points outside the extracted
+    # tree. Reject links and verify the resolved target stays inside ``src``.
+    src_root = src.resolve()
+    if target.is_symlink():
+        raise PatchError(
+            f"Refusing to patch a symlink for '{patch.name}': {target}",
+            detail="Patch targets must be regular files inside the extracted ASAR",
+        )
+    try:
+        target.resolve().relative_to(src_root)
+    except ValueError as exc:
+        raise PatchError(
+            f"Patch target escapes the extracted ASAR for '{patch.name}': {target}",
+            detail="Patch targets must stay inside the extracted ASAR",
+        ) from exc
 
     try:
         text = target.read_text(encoding="utf-8")

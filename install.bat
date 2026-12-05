@@ -9,12 +9,14 @@ REM   install.bat
 REM   install.bat --dry-run
 REM
 REM It installs Python and Node.js when they are missing, installs the
-REM blitz-unlock package, runs the safe Blitz upgrade (install first, then
-REM patch), verifies that Blitz starts, and rolls back when it does not.
+REM blitz-unlock package, and runs the safe Blitz upgrade (install first,
+REM then patch). The upgrade verifies that Blitz starts and rolls back
+REM automatically when it does not.
 
 set "REPO=achrafguemati/blitz-unlock"
 set "SOURCE_ZIP=https://github.com/%REPO%/archive/refs/heads/main.zip"
 set "WHEEL_ZIP=https://github.com/%REPO%/releases/latest/download/blitz-unlock-wheel.zip"
+set "SUMS_URL=https://github.com/%REPO%/releases/latest/download/SHA256SUMS.txt"
 set "CONFIG=%USERPROFILE%\.config\blitz-unlock\config.yaml"
 set "WORK=%TEMP%\blitz-unlock-setup"
 set "PYTHON="
@@ -23,6 +25,7 @@ set "WHEEL="
 set "DRY_RUN="
 set "VERBOSE="
 set "NO_PAUSE="
+set "CHECKSUM_FAILED="
 set "RC=0"
 
 if /I not "%OS%"=="Windows_NT" (
@@ -119,6 +122,7 @@ if exist "%~dp0pyproject.toml" goto :InstallLocal
 if exist "%~dp0blitz_unlock-*.whl" goto :InstallBundledWheel
 
 call :DownloadReleaseWheel
+if defined CHECKSUM_FAILED goto :ChecksumFailed
 if not errorlevel 1 goto :InstallWheel
 
 echo The release bundle was not available; using the latest source instead.
@@ -137,6 +141,7 @@ goto :InstallWheel
 
 :DownloadRelease
 call :DownloadReleaseWheel
+if defined CHECKSUM_FAILED goto :ChecksumFailed
 if errorlevel 1 goto :DownloadFailed
 goto :InstallWheel
 
@@ -184,12 +189,6 @@ if exist "%CONFIG%" (
 if errorlevel 1 goto :UpgradeFailed
 if defined DRY_RUN goto :DryRunDone
 
-REM --- Verify that Blitz launches ---
-echo.
-echo Verifying that Blitz starts...
-"%PYTHON%" -m blitz_cli verify
-if errorlevel 1 goto :VerifyFailed
-
 echo.
 "%PYTHON%" -m blitz_cli status
 goto :Success
@@ -204,33 +203,7 @@ goto :Finish
 echo.
 echo [X] The Blitz update could not be completed.
 echo     Your previous files were kept or restored.
-echo     Try again, or check the messages above.
-set "RC=1"
-goto :Finish
-
-:VerifyFailed
-echo.
-echo [!] Blitz did not stay running after patching.
-echo     Rolling back to the pristine files...
-"%PYTHON%" -m blitz_cli rollback
-if errorlevel 1 goto :RollbackFailed
-
-echo [OK] Rollback complete.
-"%PYTHON%" -m blitz_cli verify
-if errorlevel 1 goto :ReinstallNeeded
-
-echo [OK] Blitz starts normally with the original files.
-goto :Success
-
-:RollbackFailed
-echo [X] Rollback failed.
-echo     Reinstall Blitz from https://blitz.gg/download
-set "RC=1"
-goto :Finish
-
-:ReinstallNeeded
-echo [X] Blitz still does not start after the rollback.
-echo     Reinstall Blitz from https://blitz.gg/download
+echo     Try again, or run: python -m blitz_cli doctor
 set "RC=1"
 goto :Finish
 
@@ -239,7 +212,8 @@ echo.
 echo ============================================================
 echo   Done
 echo ============================================================
-echo Blitz is installed and running.
+echo Blitz is installed and ready.
+echo If patches were applied, the build was launched and checked.
 echo.
 echo If this Blitz build is newer than the patches support, it was
 echo installed and left unpatched so it still works. Run this
@@ -264,8 +238,9 @@ echo   --yes       Do not pause at the end (for scripts).
 echo.
 echo The installer sets up Python and Node.js if needed, installs the
 echo latest blitz-unlock release, updates Blitz, applies the recommended
-echo patches, and verifies that Blitz starts. If patching breaks Blitz,
-echo it rolls back to the pristine files.
+echo patches, and verifies that Blitz starts. The release download is
+echo checked against the published SHA-256 checksums. If patching breaks
+echo Blitz, it rolls back to the pristine files.
 set "RC=0"
 goto :Finish
 
@@ -280,6 +255,17 @@ goto :Finish
 echo.
 echo [X] Could not install blitz-unlock with pip.
 echo     Check the messages above, then try again.
+set "RC=1"
+goto :Finish
+
+:ChecksumFailed
+echo.
+echo [X] The downloaded release did not match its published SHA-256 checksum.
+echo     For your safety nothing was installed.
+echo     Try again. If this keeps happening, download the release manually
+echo     from:
+echo     https://github.com/%REPO%/releases/latest
+echo     and verify it against SHA256SUMS.txt from the same release.
 set "RC=1"
 goto :Finish
 
@@ -432,6 +418,16 @@ if errorlevel 1 exit /b 1
 mkdir "%WORK%\release" >nul 2>&1
 call :DownloadFile "%WHEEL_ZIP%" "%WORK%\release.zip"
 if errorlevel 1 exit /b 1
+call :DownloadFile "%SUMS_URL%" "%WORK%\SHA256SUMS.txt"
+if errorlevel 1 (
+    echo [!] Release checksums are unavailable; using the source path instead.
+    exit /b 1
+)
+call :VerifySHA256 "%WORK%\release.zip" "blitz-unlock-wheel.zip" "%WORK%\SHA256SUMS.txt"
+if errorlevel 1 (
+    set "CHECKSUM_FAILED=1"
+    exit /b 1
+)
 call :ExtractZip "%WORK%\release.zip" "%WORK%\release"
 if errorlevel 1 exit /b 1
 for /f "delims=" %%W in ('dir /b /a-d "%WORK%\release\*.whl" 2^>nul') do set "WHEEL=%WORK%\release\%%W"
@@ -474,4 +470,12 @@ if not errorlevel 1 exit /b 0
 :ExtractZipPS
 powershell -NoProfile -ExecutionPolicy Bypass -Command "try { Expand-Archive -LiteralPath '%ZIP_FILE%' -DestinationPath '%ZIP_DEST%' -Force } catch { exit 1 }"
 if errorlevel 1 exit /b 1
+exit /b 0
+
+REM Verify a downloaded file against one entry in SHA256SUMS.txt.
+REM %1 = file to hash, %2 = asset name in the checksum file, %3 = checksum file.
+:VerifySHA256
+"%PYTHON%" -c "import hashlib,pathlib,sys; rows=[l.split() for l in pathlib.Path(sys.argv[3]).read_text(encoding='utf-8').splitlines() if l.strip()]; want={p[1].lstrip('*'):p[0].lower() for p in rows if len(p)>=2}; got=hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest(); sys.exit(0 if want.get(sys.argv[2])==got else 1)" "%~1" "%~2" "%~3"
+if errorlevel 1 exit /b 1
+echo [OK] SHA-256 verified for %~2.
 exit /b 0

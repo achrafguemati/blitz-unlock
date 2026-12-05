@@ -2,7 +2,7 @@
 
 Professional customization and feature unlock tool for the Blitz desktop client.
 
-`blitz-cli` applies UI customization and feature-unlock patches to the
+`blitz-unlock` applies UI customization and feature-unlock patches to the
 [Blitz](https://blitz.gg) desktop application (Electron). It reports the account
 as a premium subscriber to the client (main process and web UI), hides ad slots,
 optionally blocks ad/tracking domains, suppresses unwanted auto-updates and
@@ -17,15 +17,24 @@ to the Blitz client files on your own machine and are fully reversible with
 ## Safety guarantees
 
 - Patches are applied to an extracted copy, **syntax-checked with `node --check`**,
-  and only then repacked. A patch that would break Blitz is rejected before the
-  live `app.asar` is touched.
+  repacked into a sibling archive, validated for header and file-offset
+  integrity, and only then swapped into place atomically. A failed pack cannot
+  leave Electron with a truncated `app.asar`.
 - A **pristine backup** of the original `app.asar` is always taken from the
-  unpatched build (never from an already-patched one).
-- The Windows installer launches Blitz after patching and **auto-rolls back** if
-  it fails to stay running.
-- Updates always install the latest Blitz build first and patch afterwards. If
-  the build is unsupported or patching fails twice, Blitz is left running
-  normally without patches instead of being broken.
+  unpatched build, never from an already-patched one. The backup must match the
+  live Blitz version before it can be restored.
+- After patching, the CLI **launches Blitz and confirms it stays running**. If
+  the patched build exits, the pristine files are restored and a second launch
+  verifies the rollback. The Windows installer uses the same flow. Use
+  `--no-verify` only if you intentionally do not want Blitz launched. If even
+  the restored build does not start, the command exits with an error and asks
+  you to reinstall Blitz.
+- Updates always install the latest Blitz build first and patch afterwards. The
+  downloaded installer is verified against the size and SHA-512 digest in
+  Blitz's update feed. If the build is unsupported or patching fails twice,
+  Blitz is left running normally without patches instead of being broken.
+- `--dry-run` never kills Blitz, downloads an installer, writes a backup, or
+  changes a Blitz file.
 
 
 ## Install
@@ -49,8 +58,23 @@ blitz
 **macOS / Linux**
 
 ```bash
+# Review first, then run (recommended)
+curl -fsSL https://raw.githubusercontent.com/achrafguemati/blitz-unlock/main/install.sh -o install.sh
+less install.sh
+bash install.sh
+```
+
+Or run the one-liner directly:
+
+```bash
 curl -fsSL https://raw.githubusercontent.com/achrafguemati/blitz-unlock/main/install.sh | bash
 ```
+
+The script installs Python and Node.js with the system package manager when
+they are missing (Homebrew is used only if it is already installed), installs
+the latest release wheel after checking it against `SHA256SUMS.txt` (falling
+back to the `main` branch source), and then runs the safe update. It does not
+pipe third-party installer scripts into a shell.
 
 **Windows (one-click)**
 
@@ -60,9 +84,10 @@ curl -fsSL https://raw.githubusercontent.com/achrafguemati/blitz-unlock/main/ins
 
 The batch file installs Python 3.12 and Node.js LTS with `winget` when they are
 missing, installs the latest release (falling back to the `main` source zip),
-writes the recommended patch configuration, updates Blitz, applies the patches,
-and verifies that Blitz starts. If patching breaks Blitz, it rolls back to the
-pristine files automatically.
+verifies the release bundle against `SHA256SUMS.txt`, writes the recommended
+patch configuration, updates Blitz, applies the patches, and verifies that
+Blitz starts. If patching breaks Blitz, it rolls back to the pristine files
+automatically.
 
 It can also be run from a terminal:
 
@@ -84,8 +109,10 @@ iwr -useb https://raw.githubusercontent.com/achrafguemati/blitz-unlock/main/inst
 The PowerShell script is only a bootstrap; it downloads `install.bat` and runs
 the same flow.
 
-The installers use the latest release wheel when one is available, and
-otherwise use the current `main` branch.
+Both installers prefer the latest release wheel, verify it against the
+published `SHA256SUMS.txt`, and fall back to installing from the current `main`
+branch when the release bundle is unavailable. The Windows batch installer also
+installs Python and Node.js when they are missing.
 
 ## Usage
 
@@ -96,9 +123,14 @@ blitz install                download and install Blitz (no patching)
 blitz patch                  patch an existing Blitz installation
 blitz patch <installer>      install from a local file, then patch
 blitz status                 show installation and version status
+blitz status --json          machine-readable status
+blitz doctor                 check Blitz, Node.js, backups, disk, and network health
 blitz verify                 launch Blitz and confirm it stays running
 blitz rollback               roll back to the last backup snapshot
-blitz update                 update blitz-cli itself (reinstall from source)
+blitz patches                list patches and their enabled state
+blitz config                 show the active configuration
+blitz update                 update blitz-unlock itself (reinstall from source)
+blitz --version              show the installed blitz-unlock version
 ```
 
 Options:
@@ -107,9 +139,19 @@ Options:
 --config <file>     Path to a YAML/TOML configuration file
 --dry-run           Show what would be done without making changes
 --verbose           Enable debug logging
+--quiet             Show warnings and errors only
 --no-backup         Skip creating a backup before patching
+--no-verify         Do not launch Blitz after patching (not recommended)
 --force             Patch even if the Blitz version is not in the supported list
+--strict-versions   Deprecated compatibility flag; strict rejection is the default
 ```
+
+`--no-verify` is available on `patch` and `upgrade`. The default is to launch
+Blitz once after patching so a broken build is caught immediately. On a headless
+or remote machine, use `--no-verify` and run `blitz verify --no-launch` instead.
+
+The CLI writes logs to stdout and keeps JSON output clean, so
+`blitz status --json | jq` works without filtering log lines.
 
 ## Configuration
 
@@ -147,7 +189,18 @@ update_channel: stable
 ```
 
 Environment variables prefixed with `BLITZ_CLI_` override config file values,
-e.g. `BLITZ_CLI_VERBOSE=1`.
+e.g. `BLITZ_CLI_VERBOSE=1` or `BLITZ_CLI_VERIFY_DOWNLOADS=0`. Environment
+variables use the upper-case field name after the prefix.
+
+`BLITZ_CLI_BLITZ_DIR` is a path override rather than a config field. It points
+the CLI at a custom Blitz install (for example a portable build or an isolated
+test copy). When it is unset, the CLI checks the standard install folders and
+the Windows uninstall registry.
+
+`verify_downloads` is enabled by default. It requires Blitz's update feed to
+publish a SHA-512 digest and size for the installer, and refuses to run an
+installer that does not match. Disable it only for a feed you control or an
+offline test.
 
 ## Supported platforms
 
@@ -283,15 +336,17 @@ when a new build is available and whether this patch version supports it.
 
 ## Backup and rollback
 
-Before patching, `blitz-cli` restores the live `app.asar` from a pristine
+Before patching, blitz-unlock restores the live `app.asar` from a pristine
 `app.asar.orig` (created from the original unpatched build the first time) and
 then snapshots `app.asar` and the Blitz native binaries in a
 `.blitz-cli-backups` directory next to the Blitz install (for example
 `%LOCALAPPDATA%\Programs\.blitz-cli-backups`). Each snapshot is recorded with
 SHA-256 checksums in a manifest, so a backup can never silently become an
-already-patched build. `blitz upgrade` also writes a `pre-update` snapshot; if
-the installer fails twice, those files are restored and the install is left
-unpatched so Blitz still starts.
+already-patched build. A patched or unreadable `app.asar.orig` is never restored
+over a different live version; the CLI refuses and asks you to reinstall
+instead. `blitz upgrade` also writes a `pre-update` snapshot; if the installer
+fails twice, those files are restored and the install is left unpatched so
+Blitz still starts.
 
 Blitz 3.0.35 ships a native ASAR verifier in
 `resources/binaries/blitz_core.node`. The patcher applies a two-byte fail-open
@@ -306,17 +361,77 @@ To roll back:
 blitz rollback
 ```
 
-This verifies the snapshot integrity, restores the backed-up files, and
-restores Blitz to its pre-patch state.
+This verifies the snapshot integrity, restores the backed-up files, refreshes
+cached native modules, re-signs the macOS bundle, and restores Blitz to its
+pre-patch state.
+
+If a patched build fails its automatic launch check, the CLI performs this
+rollback itself and then launches Blitz again to confirm the unpatched install
+still starts. The same information is available without changing anything:
+
+```bash
+blitz status
+blitz doctor
+blitz rollback --list
+```
 
 ## Security
 
-- Downloads are verified against SHA-256 checksums when available.
-- No unsigned remote code execution (`curl | bash` installs only the package,
-  then runs it — no remote script is executed with shell privileges).
-- Patches are text-level transformations validated against a schema before
-  application.
-- Code signatures on macOS are re-applied (ad-hoc) after ASAR repacking.
+- Blitz installer downloads are **verified by default**. The update feed's
+  size and SHA-512 digest are enforced, the download host must be an approved
+  `blitz.gg` host, and manifests are size-bounded and UTF-8 checked before use.
+- Release artifacts are published with `SHA256SUMS.txt`, and the release
+  workflow verifies that the tag matches both `pyproject.toml` and
+  `blitz_cli.__version__` before building. Each artifact also receives a
+  GitHub build-provenance attestation.
+- Before installing a downloaded release, you can verify it:
+
+  ```bash
+  sha256sum -c SHA256SUMS.txt
+  gh attestation verify blitz_unlock-2.4.0-py3-none-any.whl \
+    --repo achrafguemati/blitz-unlock
+  ```
+- Patch files are JSON schema-validated. Absolute paths and `..` traversal are
+  rejected before extraction, so a patch cannot write outside the extracted
+  ASAR tree.
+- Repacked archives are checked for header, entry, and offset integrity before
+  the live file is replaced. Backups are checksummed and restored atomically.
+- macOS code signatures are re-applied (ad-hoc) after ASAR repacking or restore.
+- The CLI itself sends no account, machine, or usage data. Its only network
+  requests are the Blitz update feed, GitHub release checks, and the public
+  patch manifest used by the optional badge.
+
+The one-line installers are convenience bootstraps. If you want to review every
+step, clone the repository and run `pip install .` as shown above. Both
+installers prefer the release wheel over HTTPS and verify it against the
+release's `SHA256SUMS.txt`; when the release bundle is unavailable they install
+from the current `main` branch. Neither executes a third-party installer script
+with shell privileges.
+
+## Troubleshooting
+
+Start with the diagnostics, which do not modify Blitz:
+
+```bash
+blitz doctor                 # install, Node.js, backups, disk, update feed
+blitz doctor --offline       # skip the network check
+blitz status                 # version, patch state, native module state
+blitz status --json          # same data for scripts and support tickets
+```
+
+- **Patched Blitz exits immediately** — the CLI should already have rolled
+  back. Run `blitz rollback` if it did not, then `blitz verify` to confirm the
+  unpatched build starts.
+- **"not supported by blitz-unlock"** — the installed Blitz build is newer than
+  the patch set. Update blitz-unlock, or run `blitz upgrade` to accept the new
+  Blitz build unpatched. Use `--force` only after checking the patch anchors
+  yourself.
+- **Blitz not found** — set `BLITZ_CLI_BLITZ_DIR` to the folder containing
+  `Blitz.exe` (Windows) or `Blitz.app` (macOS), then rerun `blitz doctor`.
+- **`npx` or Node.js missing** — install Node.js 18 or newer. The repack step
+  uses `@electron/asar` through `npx`.
+- **A patch update is available** — run `blitz patch` after updating the
+  package. The update badge shows the same command.
 
 ## Development
 
@@ -332,12 +447,14 @@ pip install -e ".[dev]"
 
 # Regenerate the embedded update-badge patch after editing tools/update_badge_*.js
 python tools/build_update_badge.py
+python tools/build_update_badge.py --check   # CI mode
 
 # Run lint and tests
-ruff check src tests
-black --check src tests
+ruff check src tests tools
+black --check src tests tools
 mypy src
 pytest -v
+bash -n install.sh          # macOS/Linux installer syntax
 
 # Build the package
 python -m build

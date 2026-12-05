@@ -142,17 +142,44 @@ def patch_core(path: Path) -> bool:
     return True
 
 
-def cached_core_paths() -> List[Path]:
-    """Return copies of ``blitz_core.node`` cached under Blitz's data dir."""
+def _cache_roots() -> List[Path]:
+    """Return Blitz user-data roots that may contain a ``blitz-deps`` cache."""
+    roots: List[Path] = []
     appdata = os.environ.get("APPDATA")
-    if not appdata:
-        return []
+    if appdata:
+        roots.append(Path(appdata) / "Blitz")
 
-    deps_dir = Path(appdata) / "Blitz" / "blitz-deps"
-    if not deps_dir.exists():
-        return []
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    if xdg:
+        roots.append(Path(xdg) / "Blitz")
 
-    return sorted(deps_dir.glob("*/blitz_core.node"))
+    home = Path.home()
+    roots.extend(
+        [
+            home / "Library" / "Application Support" / "Blitz",  # macOS
+            home / ".config" / "Blitz",  # Linux
+            home / ".config" / "blitz",
+        ]
+    )
+
+    unique: List[Path] = []
+    seen: set[Path] = set()
+    for root in roots:
+        if root in seen:
+            continue
+        seen.add(root)
+        unique.append(root)
+    return unique
+
+
+def cached_core_paths() -> List[Path]:
+    """Return copies of ``blitz_core.node`` cached under Blitz's data dirs."""
+    found: List[Path] = []
+    for root in _cache_roots():
+        deps_dir = root / "blitz-deps"
+        if deps_dir.is_dir():
+            found.extend(deps_dir.glob("*/blitz_core.node"))
+    return sorted(set(found))
 
 
 def patch_cached_cores(paths: Sequence[Path]) -> int:
