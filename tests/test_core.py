@@ -14,6 +14,7 @@ from blitz_cli.asar import (
     require_node_tools,
 )
 from blitz_cli.backup import BackupEntry, BackupManager, BackupManifest
+from blitz_cli.cli import _asar_has_patch_marker, _validate_js_syntax
 from blitz_cli.config import BlitzCLIConfig, load_config
 from blitz_cli.exceptions import (
     BackupError,
@@ -381,6 +382,52 @@ def test_load_patches_from_dir(tmp_path):
     assert len(patches) == 1
     assert patches[0].name == "test"
     assert patches[0].priority == 5
+
+
+# ── Patch safety ──────────────────────────────────────────────────────────────
+
+
+def test_asar_has_patch_marker(tmp_path):
+    pristine = tmp_path / "pristine.asar"
+    pristine.write_bytes(b"\x00" * 64 + b"ordinary application data")
+    assert _asar_has_patch_marker(pristine) is False
+
+    patched = tmp_path / "patched.asar"
+    patched.write_bytes(b"\x00" * 64 + b"/* blitz-unlock:pro */")
+    assert _asar_has_patch_marker(patched) is True
+
+
+def test_asar_has_patch_marker_missing_file(tmp_path):
+    assert _asar_has_patch_marker(tmp_path / "does-not-exist.asar") is False
+
+
+def test_validate_js_syntax(tmp_path):
+    import shutil
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+
+    src = tmp_path / "src"
+    src.mkdir()
+
+    good = src / "good.js"
+    good.write_text("const x = 1;\n")
+
+    bad = src / "bad.js"
+    bad.write_text("const = ;\n")
+
+    class _P:
+        def __init__(self, rel):
+            self.file = rel
+
+    patches = [_P("good.js"), _P("bad.js")]
+    failures = _validate_js_syntax(src, patches, node)
+
+    assert len(failures) == 1
+    rel, err = failures[0]
+    assert rel == "bad.js"
+    assert err
 
 
 # ── Exceptions ────────────────────────────────────────────────────────────────

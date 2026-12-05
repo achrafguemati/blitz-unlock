@@ -13,6 +13,7 @@ Provides the ``blitz`` entry point with subcommands:
 from __future__ import annotations
 
 import argparse
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -51,7 +52,11 @@ from .version import BlitzVersion, is_version_supported, read_blitz_version
 logger = get_logger()
 
 # Blitz versions known to be compatible with the included patches.
-SUPPORTED_BLITZ_VERSIONS = ["1.4.2", "1.4.3"]
+SUPPORTED_BLITZ_VERSIONS = ["3.0.35"]
+
+# Marker embedded in every patched source file. Used to detect an already-patched
+# ASAR so we never mistake a patched build for a pristine backup.
+PATCH_MARKER = b"blitz-unlock:"
 
 # Files to back up before patching (attribute names on BlitzPlatformPaths).
 BACKUP_FILES_ATTRS = [
@@ -318,14 +323,29 @@ def run_patch_on_installed(
     paths: BlitzPlatformPaths,
     info: PlatformInfo,
 ) -> int:
-    """Core patching logic against an installed Blitz."""
+    """Core patching logic against an installed Blitz.
+
+    Ordering matters for safety:
+
+    1. Establish a pristine ``app.asar.orig`` (never a patched build).
+    2. Restore the live ``app.asar`` from it, so the backup is pristine.
+    3. Back up the pristine files.
+    4. Extract, patch, and **syntax-check** the result with ``node --check``.
+    5. Only then repack over the live ``app.asar``.
+
+    A failing patch or invalid JavaScript aborts before the live ASAR is
+    touched, so a bad patch can never leave Blitz unlaunchable.
+    """
+    if not paths.asar.exists():
+        logger.error("Blitz app.asar not found at %s", paths.asar)
+        return 1
+
     # Version detection.
     version: Optional[BlitzVersion] = None
-    if paths.asar.exists():
-        try:
-            version = read_blitz_version(paths.asar)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Could not detect Blitz version: %s", exc)
+    try:
+        version = read_blitz_version(paths.asar)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not detect Blitz version: %s", exc)
     if version:
         logger.info("Detected Blitz version: %s", version)
     else:
@@ -353,10 +373,20 @@ def run_patch_on_installed(
                 ", ".join(SUPPORTED_BLITZ_VERSIONS),
             )
 
-    # Kill running Blitz processes.
+    # Kill running Blitz processes so files can be replaced.
     kill_blitz_processes(info)
 
-    # Backup.
+    # --- Establish pristine source ----------------------------------------
+    pristine = _ensure_pristine(paths)
+    if pristine is None:
+        logger.error(
+            "The installed app.asar already contains blitz-unlock patches, but no "
+            "pristine app.asar.orig backup exists."
+        )
+        logger.error("Reinstall Blitz (or restore an original app.asar) and run again.")
+        return 1
+
+    # --- Backup BEFORE patching, from the pristine live ASAR --------------
     backup_dir = paths.app_dir.parent / ".blitz-cli-backups"
     backup_mgr = BackupManager(backup_dir)
     if not config.no_backup:
@@ -373,8 +403,6 @@ def run_patch_on_installed(
 
     # Load patches.
     patches_dir = Path(__file__).resolve().parent.parent / "patches"
-    # In a source checkout, patches live next to blitz.py originally.
-    # For installed package, look alongside the package.
     if not patches_dir.exists():
         patches_dir = Path(__file__).resolve().parent / "patches"
     patches = load_patches(patches_dir)
@@ -387,20 +415,32 @@ def run_patch_on_installed(
 
     if not patches:
         logger.info("No patches enabled — skipping source patching.")
-    else:
-        # Extract, patch, repack ASAR.
-        node_path, npm_path, npx_path = require_node_tools()
+        return 0
 
-        _restore_orig_asar(paths)
+    # Extract, patch, validate, repack.
+    node_path, npm_path, npx_path = require_node_tools()
 
-        all_files, unpacked = parse_asar_header(paths.asar)
-        unpack_glob = derive_unpack_glob(all_files, unpacked)
+    all_files, unpacked = parse_asar_header(paths.asar)
+    unpack_glob = derive_unpack_glob(all_files, unpacked)
 
+    try:
         with tempfile.TemporaryDirectory(prefix="blitz-asar-") as tmp:
             src_dir = Path(tmp) / "asar-src"
             extract_asar(paths.asar, src_dir, node_path, npx_path)
 
             apply_all_patches(src_dir, patches)
+
+            # Validate the JavaScript of every patched file before touching
+            # the live install. A syntax error here means Blitz would not boot.
+            failures = _validate_js_syntax(src_dir, patches, node_path)
+            if failures:
+                for rel, err in failures:
+                    logger.error("Invalid JavaScript after patching %s:\n%s", rel, err)
+                logger.error(
+                    "Aborting: patched source failed syntax validation. "
+                    "The live app.asar was left untouched (pristine)."
+                )
+                return 1
 
             repack_asar(
                 src_dir,
@@ -408,36 +448,81 @@ def run_patch_on_installed(
                 unpack_glob,
                 node_path,
                 npm_path,
+                npx_path,
                 preserve_unpacked=True,
             )
+    except Exception:
+        # Any unexpected failure: restore the pristine ASAR so Blitz keeps working.
+        logger.error("Patching failed — restoring pristine app.asar.")
+        shutil.copy2(pristine, paths.asar)
+        raise
 
     logger.info("Patching complete.")
     return 0
 
 
-def _restore_orig_asar(paths: BlitzPlatformPaths) -> None:
-    """Restore app.asar from the pristine backup if available.
+def _asar_has_patch_marker(asar_path: Path) -> bool:
+    """Return True if the ASAR contains a blitz-unlock patch marker."""
+    try:
+        with asar_path.open("rb") as f:
+            data = f.read()
+    except OSError:
+        return False
+    return PATCH_MARKER in data
 
-    Verifies the .orig backup against its expected size before restoring,
-    so a corrupted or previously-patched backup is not used.
+
+def _ensure_pristine(paths: BlitzPlatformPaths) -> Optional[Path]:
+    """Ensure a pristine ``app.asar.orig`` exists and restore the live ASAR.
+
+    Returns the pristine path, or ``None`` if the live ASAR is already patched
+    and no pristine backup is available (meaning we cannot safely proceed).
     """
-    import shutil
-
     if paths.orig_asar.exists():
+        # Always normalize the live ASAR back to the known-pristine copy.
+        if sha256_file(paths.orig_asar) != sha256_file(paths.asar):
+            shutil.copy2(paths.orig_asar, paths.asar)
+            logger.info("Restored app.asar from pristine backup")
+        return paths.orig_asar
+
+    if _asar_has_patch_marker(paths.asar):
+        return None
+
+    shutil.copy2(paths.asar, paths.orig_asar)
+    logger.info("Saved pristine app.asar backup")
+    return paths.orig_asar
+
+
+def _validate_js_syntax(
+    src_dir: Path,
+    patches: List,
+    node_path: str,
+) -> List[tuple]:
+    """Run ``node --check`` on each distinct patched .js file.
+
+    Returns a list of (relative_path, error_output) for files that fail.
+    """
+    failures: List[tuple] = []
+    seen = set()
+    for patch in patches:
+        rel = patch.file
+        if rel in seen:
+            continue
+        seen.add(rel)
+        target = src_dir / rel
+        if not target.exists() or target.suffix != ".js":
+            continue
         try:
-            orig_hash = sha256_file(paths.orig_asar)
-            current_hash = sha256_file(paths.asar)
-            if orig_hash == current_hash:
-                logger.info("app.asar already matches pristine backup — skipping restore")
-                return
-        except OSError:
-            pass
-        shutil.copy2(paths.orig_asar, paths.asar)
-        logger.info("Restored app.asar from pristine backup")
-    else:
-        # Save current as pristine for future idempotent runs.
-        shutil.copy2(paths.asar, paths.orig_asar)
-        logger.info("Saved pristine app.asar backup")
+            result = subprocess.run(
+                [node_path, "--check", str(target)],
+                capture_output=True,
+                text=True,
+            )
+        except OSError as exc:
+            failures.append((rel, str(exc)))
+            continue
+        if result.returncode != 0:
+            failures.append((rel, (result.stderr or result.stdout).strip()))
+    return failures
 
 
 def run_self_update(config: BlitzCLIConfig) -> int:
@@ -564,6 +649,14 @@ def run_verify(config: BlitzCLIConfig) -> int:
     print("Launching Blitz.exe to verify it starts...")
     print(f"  {blitz_exe}")
 
+    # Blitz enforces a single-instance lock; a second launch exits immediately.
+    # Stop any running instance so the test measures a real cold start.
+    try:
+        kill_blitz_processes(info)
+        time.sleep(1)
+    except Exception:  # noqa: BLE001
+        pass
+
     try:
         proc = subprocess.Popen(
             [str(blitz_exe)],
@@ -574,14 +667,16 @@ def run_verify(config: BlitzCLIConfig) -> int:
         print(f"FAIL: Could not launch Blitz.exe: {exc}")
         return 1
 
-    # Wait up to 5 seconds for Blitz to start.
-    time.sleep(3)
+    # Wait up to ~10 seconds: a broken build usually exits within a few seconds.
+    deadline = time.time() + 10
+    while time.time() < deadline and proc.poll() is None:
+        time.sleep(0.5)
 
     # Check if process is still running.
     if proc.poll() is None:
         print("OK: Blitz launched successfully (process is running).")
-        proc.terminate()
-        proc.wait()
+        # Leave it running so the user can confirm the UI, but report PID.
+        print(f"      Blitz PID: {proc.pid}")
         return 0
     else:
         exit_code = proc.poll()

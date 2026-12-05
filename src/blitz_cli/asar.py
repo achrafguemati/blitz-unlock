@@ -10,7 +10,6 @@ import json
 import shutil
 import struct
 import subprocess
-import tempfile
 from collections import defaultdict
 from pathlib import Path
 from typing import Set, Tuple
@@ -188,9 +187,13 @@ def repack_asar(
     unpack_glob: str,
     node_path: str,
     npm_path: str,
+    npx_path: str,
     preserve_unpacked: bool = True,
 ) -> None:
     """Repack a directory into an ASAR archive.
+
+    Uses the ``@electron/asar`` CLI (``asar pack``) which is more reliable
+    across Node.js versions than the ``createPackageWithOptions`` API.
 
     Optionally preserves installer-placed ``app.asar.unpacked/`` files so that
     native modules keep their original security attributes on Windows.
@@ -207,31 +210,30 @@ def repack_asar(
         shutil.copytree(unpacked_dir, backup_dir)
 
     try:
-        with tempfile.TemporaryDirectory() as tmp:
-            npm_dir = Path(tmp)
-            (npm_dir / "package.json").write_text("{}", encoding="utf-8")
-            subprocess.run(
-                [npm_path, "install", "@electron/asar"],
-                cwd=str(npm_dir),
-                check=True,
-                capture_output=True,
-            )
-            asar_lib = npm_dir / "node_modules" / "@electron/asar" / "lib" / "asar.js"
+        # Build CLI unpack arguments from the glob string.
+        # derive_unpack_glob returns either a single glob like "**/foo/**"
+        # or a brace pattern like "{**/a/**,**/b/**}".
+        unpack_args: list[str] = []
+        if unpack_glob:
+            if unpack_glob.startswith("{") and unpack_glob.endswith("}"):
+                inner = unpack_glob[1:-1]
+                for pattern in inner.split(","):
+                    pattern = pattern.strip()
+                    if pattern:
+                        unpack_args.extend(["--unpack", pattern])
+            else:
+                unpack_args.extend(["--unpack", unpack_glob])
 
-            s = str(src).replace("\\", "/")
-            o = str(out).replace("\\", "/")
-            a = str(asar_lib).replace("\\", "/")
-            glob_json = json.dumps(unpack_glob)
-            script = (
-                f"require('{a}').createPackageWithOptions('{s}','{o}',"
-                f"{{unpack:{glob_json}}}).then(()=>process.exit(0))"
-                f".catch(e=>{{console.error(e);process.exit(1)}});"
-            )
-            subprocess.run(
-                [node_path, "-e", script],
-                check=True,
-                capture_output=True,
-            )
+        cmd = [
+            npx_path,
+            "--yes",
+            "@electron/asar",
+            "pack",
+            str(src),
+            str(out),
+        ] + unpack_args
+
+        subprocess.run(cmd, check=True, capture_output=True)
     except subprocess.CalledProcessError as exc:
         raise ASARError(
             f"Failed to repack ASAR to {out}",

@@ -2,15 +2,28 @@
 
 Professional customization and feature unlock tool for the Blitz desktop client.
 
-`blitz-cli` applies UI customization and user-preference patches to the
-[Blitz](https://blitz.gg) desktop application (Electron). It hides ad slots,
-blocks ad/tracking domains, suppresses unwanted auto-updates and OTA-triggered
-reloads, and provides backup/rollback for your Blitz installation.
+`blitz-cli` applies UI customization and feature-unlock patches to the
+[Blitz](https://blitz.gg) desktop application (Electron). It reports the account
+as a premium subscriber to the client (main process and web UI), hides ad slots,
+optionally blocks ad/tracking domains, suppresses unwanted auto-updates and
+OTA-triggered reloads, and provides safe backup/rollback for your Blitz
+installation.
 
-**What blitz-cli does NOT do:** it does not bypass authentication, licensing,
-or security controls. It does not spoof paid subscriptions, modify auth
-responses, stub security checks, or forge integrity hashes. Patches are
-limited to legitimate UI customization and user preferences.
+**Scope:** this is a personal-use customization tool. It does not touch Blitz's
+servers, payment systems, or other users' accounts. Changes are applied locally
+to the Blitz client files on your own machine and are fully reversible with
+`blitz rollback`.
+
+## Safety guarantees
+
+- Patches are applied to an extracted copy, **syntax-checked with `node --check`**,
+  and only then repacked. A patch that would break Blitz is rejected before the
+  live `app.asar` is touched.
+- A **pristine backup** of the original `app.asar` is always taken from the
+  unpatched build (never from an already-patched one).
+- The Windows installer launches Blitz after patching and **auto-rolls back** if
+  it fails to stay running.
+
 
 ## Install
 
@@ -53,6 +66,7 @@ blitz install                download and install Blitz (no patching)
 blitz patch                  patch an existing Blitz installation
 blitz patch <installer>      install from a local file, then patch
 blitz status                 show installation and version status
+blitz verify                 launch Blitz and confirm it stays running
 blitz rollback               roll back to the last backup snapshot
 blitz update                 update blitz-cli itself (reinstall from source)
 ```
@@ -74,10 +88,13 @@ Create `~/.config/blitz-cli/config.yaml` (or `.toml`):
 ```yaml
 # Patch control
 enabled_patches:
+  - pro-subscriber
+  - cdp-pro-subscriber
   - remove-ad-slots
-  - cdp-ad-block
 disabled_patches:
+  - ad-block
   - disable-autoupdate
+  - ota-suppress
 
 # Behaviour
 dry_run: false
@@ -103,8 +120,9 @@ e.g. `BLITZ_CLI_VERBOSE=1`.
 
 ## Supported Blitz versions
 
-Patches are version-gated to known-compatible builds. The current supported
-versions are: `1.4.2`, `1.4.3`.
+Patches are authored against Blitz **3.0.35** (the current 3.0.x line). They are
+matched by exact source anchors; if a future build changes those lines, the
+patch is skipped automatically rather than corrupting the app.
 
 Run `blitz status` to check your installed version. By default, unsupported
 versions produce a warning and patching continues; use `--strict-versions` to
@@ -114,22 +132,24 @@ abort on unsupported builds, or `--force` if you know the patches apply.
 
 | Patch | Description |
 |-------|-------------|
+| `pro-subscriber` | Injects `PRO_SUBSCRIBER` into the main-process `fetchUser()` result so game handlers and window sizing treat the account as premium. |
+| `cdp-pro-subscriber` | Rewrites the web app's `auth.blitz.gg` GraphQL response via the Chrome DevTools Protocol (Fetch domain) so the UI shows Premium. |
 | `remove-ad-slots` | Hides ad slot elements and restores full content width after page load. |
-| `cdp-ad-block` | Blocks ad/tracking domains at the network level via Chrome DevTools Protocol. |
-| `disable-autoupdate` | Disables the automatic updater (user preference). |
-| `ota-suppress` | Suppresses OTA-triggered web app reloads and version notifications. |
-| `pro-subscriber` | Injects `PRO_SUBSCRIBER` role into `fetchUser()` GraphQL response so Blitz sees the user as premium. |
-| `cdp-pro-subscriber` | CDP-based `PRO_SUBSCRIBER` injection into `auth.blitz.gg/graphql` responses (alternative delivery method). |
+| `ad-block` | Blocks ad/tracking hosts at the Electron session level (disabled by default). |
+| `disable-autoupdate` | Disables the automatic updater (disabled by default). |
+| `ota-suppress` | Suppresses OTA-triggered web app reloads and version notifications (disabled by default). |
 
-Pro patches modify the subscription status reported to the Blitz client. Back
-up your data before patching.
+Pro patches change the subscription status reported to the local Blitz client.
+Back up your data before patching.
 
 ## Backup and rollback
 
-Before patching, `blitz-cli` creates a timestamped snapshot of `app.asar` and
-the Blitz native binaries under `~/.blitz-cli-backups` (or next to the Blitz
-install on each platform). Each snapshot is recorded with SHA-256 checksums in
-a manifest.
+Before patching, `blitz-cli` restores the live `app.asar` from a pristine
+`app.asar.orig` (created from the original unpatched build the first time) and
+then snapshots `app.asar` and the Blitz native binaries under
+`~/.blitz-cli-backups` (or next to the Blitz install on each platform). Each
+snapshot is recorded with SHA-256 checksums in a manifest, so a backup can never
+silently become an already-patched build.
 
 To roll back:
 

@@ -1,0 +1,8 @@
+{
+  "priority": 10,
+  "file": "src/electronWindowHandlers.js",
+  "description": "Block known ad/tracking hosts at the Electron session level via webRequest. Safer than CDP interception and cannot stall page loads. Disabled by default.",
+  "type": "replace",
+  "find": "function interceptRequests(window) {\n  // Mess with request headers necessary for internal requests.",
+  "replace": "function interceptRequests(window) {\n  /* blitz-unlock:adblock */\n  try {\n    const _ses = window.webContents.session;\n    if (!_ses.__blitzUnlockAdBlock) {\n      _ses.__blitzUnlockAdBlock = true;\n      const _HOSTS = [\"doubleclick.net\", \"googlesyndication.com\", \"adnxs.com\", \"rubiconproject.com\", \"pubmatic.com\", \"openx.net\", \"adsrvr.org\", \"scorecardresearch.com\", \"quantserve.com\", \"quantcount.com\", \"criteo.com\", \"taboola.com\", \"outbrain.com\", \"primis.tech\", \"vidazoo.com\", \"aditude.io\", \"aditude.cloud\", \"amazon-adsystem.com\", \"google-analytics.com\", \"googletagmanager.com\"];\n      _ses.webRequest.onBeforeRequest(\n        { urls: [\"*://*/*\"] },\n        (details, callback) => {\n          try {\n            const _host = new URL(details.url).hostname;\n            const _blocked = _HOSTS.some(\n              (h) => _host === h || _host.endsWith(\".\" + h)\n            );\n            callback({ cancel: _blocked });\n          } catch (_e) {\n            callback({ cancel: false });\n          }\n        }\n      );\n    }\n  } catch (_e) {}\n  // Mess with request headers necessary for internal requests."
+}

@@ -127,8 +127,10 @@ $asarCandidatePaths = @(
 foreach ($asarPath in $asarCandidatePaths) {
     if (Test-Path $asarPath) {
         $blitzInstalled = $true
-        $status = & blitz status 2>$null
-        if ($status -match "Blitz version:\s+([\d.]+)") {
+        # Read the version directly through the package (reliable; does not
+        # depend on the `blitz` console script or its stderr warnings).
+        $verOut = & $PyCmd -c "from pathlib import Path; from blitz_cli.version import read_blitz_version; print(read_blitz_version(Path(r'$asarPath')))" 2>$null
+        if ($verOut -match '(\d+\.\d+\.\d+)') {
             $blitzVersion = $Matches[1]
         }
         break
@@ -136,13 +138,8 @@ foreach ($asarPath in $asarCandidatePaths) {
 }
 
 if (-not $blitzInstalled) {
-    Write-Warn "Blitz is not installed."
-    Write-Ok "You can install Blitz manually from https://blitz.gg/download"
-    Write-Ok "Then re-run this installer to apply patches."
-    Write-Ok ""
-    Write-Ok "Supported Blitz versions for patching: 1.4.2, 1.4.3"
-    Write-Ok "Your installed version (if any) may not be compatible."
-    exit 0
+    Write-Warn "Blitz is not installed. It will be downloaded and installed."
+    $needsInstall = $true
 } elseif ($blitzVersion) {
     Write-Ok "Blitz already installed: version $blitzVersion"
     $needsInstall = $false
@@ -153,53 +150,15 @@ if (-not $blitzInstalled) {
 
 # ── Version compatibility check ─────────────────────────────────────────────
 
-$supportedVersions = @("1.4.2", "1.4.3")
-$versionSupported = $false
-foreach ($sv in $supportedVersions) {
-    if ($blitzVersion -eq $sv) {
-        $versionSupported = $true
-        break
-    }
-}
-
-if (-not $versionSupported -and $blitzVersion) {
-    Write-Fail ""
-    Write-Fail "!!! WARNING !!!"
-    Write-Fail "Your Blitz version ($blitzVersion) is NOT supported by this patcher."
-    Write-Fail "Supported versions: $($supportedVersions -join ', ')"
-    Write-Fail "Patching an unsupported version WILL BREAK Blitz and prevent it from launching."
-    Write-Fail ""
-    Write-Fail "The patches were written for Blitz 1.4.x source code."
-    Write-Fail "Blitz 3.0.35 has completely different source code."
-    Write-Fail ""
-    $confirm = Read-Host "Do you want to patch anyway? (y/n)"
-    if ($confirm -ne "y" -and $confirm -ne "Y") {
-        Write-Ok "Patch aborted. Blitz files left unchanged."
-        Write-Ok "Run Blitz normally - it should work with the original files."
-        exit 0
-    }
-    Write-Warn "Proceeding at your own risk..."
+# Blitz 3.0.x is the supported line (patches were authored against 3.0.35).
+if ($blitzVersion -and ($blitzVersion -notmatch '^3\.0\.')) {
+    Write-Warn "Blitz version $blitzVersion is not officially supported (expected 3.0.x)."
+    Write-Warn "Attempting to patch anyway; a broken result is auto-rolled back."
 }
 
 # ── Install Blitz if needed ─────────────────────────────────────────────────────
 
 if ($needsInstall) {
-    Write-Fail ""
-    Write-Fail "!!! WARNING !!!"
-    Write-Fail "Blitz is not installed."
-    Write-Fail "If you install Blitz now, you will get Blitz 3.0.35 (latest)."
-    Write-Fail "This patcher ONLY supports Blitz 1.4.2 and 1.4.3."
-    Write-Fail "Patches will NOT work on Blitz 3.0.35."
-    Write-Fail ""
-    Write-Fail "To use blitz-unlock, you need Blitz version 1.4.2 or 1.4.3."
-    Write-Fail ""
-    $confirm = Read-Host "Do you want to install Blitz anyway? (y/n)"
-    if ($confirm -ne "y" -and $confirm -ne "Y") {
-        Write-Ok "Blitz install aborted."
-        Write-Ok "Install Blitz 1.4.2 or 1.4.3 manually, then re-run this installer."
-        exit 0
-    }
-
     Write-Step "Installing Blitz"
     $urlOut = & $PyCmd -c "
 import requests, re
@@ -212,11 +171,19 @@ print('https://blitz-main.blitz.gg/' + m.group(1).strip())
         Write-Ok "Downloading Blitz installer from $installerUrl"
         $installer = Join-Path $env:TEMP "Blitz-Installer.exe"
         iwr -useb $installerUrl -OutFile $installer
-        & blitz install "$installer"
+        & $PyCmd -m blitz_cli.cli install "$installer"
         Write-Ok "Blitz installed"
     } else {
         Write-Warn "Could not determine installer URL. Running blitz install directly."
-        & blitz install
+        & $PyCmd -m blitz_cli.cli install
+    }
+    # Re-resolve version after install.
+    foreach ($asarPath in $asarCandidatePaths) {
+        if (Test-Path $asarPath) {
+            $verOut = & $PyCmd -c "from pathlib import Path; from blitz_cli.version import read_blitz_version; print(read_blitz_version(Path(r'$asarPath')))" 2>$null
+            if ($verOut -match '(\d+\.\d+\.\d+)') { $blitzVersion = $Matches[1] }
+            break
+        }
     }
 } else {
     Write-Step "Skipping Blitz install (already present)"
@@ -230,7 +197,7 @@ if (-not (Test-Path $configDir)) {
     New-Item -ItemType Directory -Path $configDir -Force | Out-Null
 }
 $configPath = Join-Path $configDir "config.yaml"
-$configContent = "enabled_patches:`n  - pro-subscriber`n  - cdp-ad-block`n  - remove-ad-slots`ndisabled_patches:`n  - cdp-pro-subscriber"
+$configContent = "enabled_patches:`n  - pro-subscriber`n  - cdp-pro-subscriber`n  - remove-ad-slots`ndisabled_patches:`n  - ad-block`n  - ota-suppress`n  - disable-autoupdate"
 $configContent | Set-Content $configPath
 Write-Ok "Config written to $configPath"
 
@@ -247,45 +214,25 @@ if ($LASTEXITCODE -eq 0) {
 # ── Auto-verify Blitz launches ───────────────────────────────────────────────
 
 Write-Step "Verifying Blitz launches after patching"
+Write-Ok "Stopping any running Blitz instance, then launching to verify..."
 
-$blitzExe = Join-Path $env:LOCALAPPDATA "Programs\Blitz\Blitz.exe"
-if (Test-Path $blitzExe) {
-    Write-Ok "Found Blitz.exe at $blitzExe"
-    Write-Ok "Launching Blitz to verify it starts..."
-    $blitzProc = Start-Process -FilePath $blitzExe -NoNewWindow -PassThru -ErrorAction SilentlyContinue
-    if (-not $blitzProc) {
-        Write-Warn "Could not launch Blitz.exe."
-    } else {
-        # Wait up to 10 seconds to see if Blitz stays running.
-        $waited = 0
-        while ($waited -lt 10 -and -not $blitzProc.HasExited) {
-            Start-Sleep -Milliseconds 500
-            $waited += 500
-        }
-        if ($blitzProc.HasExited) {
-            $exitCode = $blitzProc.ExitCode
-            Write-Fail "Blitz exited immediately with code $exitCode."
-            Write-Fail "The patched Blitz does not work correctly."
-            Write-Ok ""
-            Write-Ok "Rolling back to original Blitz files..."
-            & $PyCmd -m blitz_cli.cli rollback
-            if ($LASTEXITCODE -eq 0) {
-                Write-Ok "Rollback complete. Original Blitz files restored."
-                Write-Ok "Run Blitz normally - it should work with the original files."
-            } else {
-                Write-Fail "Rollback failed. Run: blitz rollback --verbose"
-            }
-        } else {
-            Write-Ok "OK: Blitz launched successfully."
-            # Try to close it gracefully
-            try { $blitzProc.CloseMainWindow() | Out-Null } catch {}
-            try { Stop-Process -Id $blitzProc.Id -Force -ErrorAction SilentlyContinue } catch {}
-        }
-    }
+# Delegate to `blitz verify`: it kills running instances first, waits for a
+# real cold start, and reports a clear pass/fail exit code.
+& $PyCmd -m blitz_cli.cli verify
+if ($LASTEXITCODE -eq 0) {
+    Write-Ok "OK: Blitz launched successfully with patches applied."
+    Write-Ok "Blitz is running now - confirm the Pro features look correct."
 } else {
-    Write-Warn "Blitz.exe not found at $blitzExe"
-    Write-Warn "Cannot auto-verify. Run Blitz manually to confirm it works."
-    Write-Ok "If Blitz fails to launch, run: blitz rollback"
+    Write-Fail "Blitz failed to stay running with the patches."
+    Write-Ok ""
+    Write-Ok "Rolling back to original Blitz files..."
+    & $PyCmd -m blitz_cli.cli rollback
+    if ($LASTEXITCODE -eq 0) {
+        Write-Ok "Rollback complete. Original Blitz files restored."
+        Write-Ok "Blitz works normally with the original files."
+    } else {
+        Write-Fail "Rollback failed. Run: blitz rollback --verbose"
+    }
 }
 
 Write-Host ""

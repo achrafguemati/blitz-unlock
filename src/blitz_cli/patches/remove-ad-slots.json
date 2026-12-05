@@ -1,8 +1,8 @@
 {
   "priority": 13,
   "file": "src/createWindow.js",
-  "description": "Hide ad slot elements and restore full content width after page load. Reapplies on SPA navigation via MutationObserver. Purely visual customization.",
-  "type": "insert_after_regex",
-  "pattern": "browserView\\.webContents\\.loadURL\\(url\\);",
-  "insert": "\n  browserView.webContents.on(\"did-finish-load\", () => {\n    browserView.webContents.executeJavaScript(\n      \"(function() { var sel = '[class*=\\\"ad-slot\\\"],[class*=\\\"ad-container\\\"],[class*=\\\"advertisement\\\"]'; function clean() { document.querySelectorAll(sel).forEach(function(el) { el.style.setProperty('display', 'none', 'important'); }); document.querySelectorAll('#main-content > div, .route-wrapper').forEach(function(el) { el.style.setProperty('width', '100%', 'important'); }); } clean(); var obs = new MutationObserver(clean); obs.observe(document.documentElement, { childList: true, subtree: true }); }());\"\n    ).catch(function() {});\n  });"
-  }
+  "description": "Hide ad-slot elements and restore full content width after page load. Reapplies on SPA navigation via MutationObserver. Purely visual customization.",
+  "type": "replace",
+  "find": "  browserView.setBounds({ x: 0, y: 0, width, height });",
+  "replace": "  browserView.setBounds({ x: 0, y: 0, width, height });\n\n  /* blitz-unlock:ads */\n  browserView.webContents.on(\"did-finish-load\", () => {\n    browserView.webContents\n      .executeJavaScript(\n        \"(function() { var sel = '[class*=\\\\\\\"ad-slot\\\\\\\"],[class*=\\\\\\\"ad-container\\\\\\\"],[class*=\\\\\\\"advertisement\\\\\\\"]'; function clean() { document.querySelectorAll(sel).forEach(function(el) { el.style.setProperty('display', 'none', 'important'); }); document.querySelectorAll('#main-content > div, .route-wrapper').forEach(function(el) { el.style.setProperty('width', '100%', 'important'); }); } clean(); var obs = new MutationObserver(clean); obs.observe(document.documentElement, { childList: true, subtree: true }); }());\"\n      )\n      .catch(function() {});\n  });"
+}
