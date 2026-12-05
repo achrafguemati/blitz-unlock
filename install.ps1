@@ -36,10 +36,11 @@ $PyCmd = Find-Python
 if ($PyCmd) {
     Write-Ok "Python found: $PyCmd"
 } else {
-    Write-Warn "Python not found — installing via winget ..."
+    Write-Warn "Python not found - installing via winget ..."
     winget install --id Python.Python.3.12 --silent --accept-package-agreements --accept-source-agreements | Out-Null
-    $env:PATH = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";" +
-                [System.Environment]::GetEnvironmentVariable("Path", "User")
+    $env:PATH = [System.Environment]::GetEnvironmentVariable("Path", "Machine")
+    $userPath = [System.Environment]::GetEnvironmentVariable("Path", "User")
+    $env:PATH = $env:PATH + ";" + $userPath
     $PyCmd = Find-Python
     if (-not $PyCmd) {
         Write-Fail "Failed to install Python. Install manually from https://python.org."
@@ -50,10 +51,11 @@ Write-Step "Checking Node.js"
 if (Get-Command node -ErrorAction SilentlyContinue) {
     Write-Ok "Node.js found: $(node --version)"
 } else {
-    Write-Warn "Node.js not found — installing via winget ..."
+    Write-Warn "Node.js not found - installing via winget ..."
     winget install --id OpenJS.NodeJS.LTS --silent --accept-package-agreements --accept-source-agreements | Out-Null
-    $env:PATH = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";" +
-                [System.Environment]::GetEnvironmentVariable("Path", "User")
+    $env:PATH = [System.Environment]::GetEnvironmentVariable("Path", "Machine")
+    $userPath = [System.Environment]::GetEnvironmentVariable("Path", "User")
+    $env:PATH = $env:PATH + ";" + $userPath
     if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
         Write-Fail "Failed to install Node.js. Install manually from https://nodejs.org."
     }
@@ -99,8 +101,9 @@ if (-not $userScripts) {
     if ($found) { $userScripts = $found.DirectoryName }
 }
 if ($userScripts) {
-    $env:PATH = "$userScripts;$env:PATH"
-    [System.Environment]::SetEnvironmentVariable("Path", "$userScripts;$([System.Environment]::GetEnvironmentVariable("Path", "User"))", "User")
+    $currentPath = [System.Environment]::GetEnvironmentVariable("Path", "User")
+    $env:PATH = $userScripts + ";" + $env:PATH
+    [System.Environment]::SetEnvironmentVariable("Path", $env:PATH, "User")
     Write-Ok "Added $userScripts to PATH"
 } else {
     Write-Warn "Could not find Python user Scripts directory. You may need to add it to PATH manually to run 'blitz'."
