@@ -143,7 +143,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         nargs="?",
         type=Path,
         default=None,
-        help="Path to a local Blitz installer (for 'patch' command)",
+        help="Path to a local Blitz installer (for 'patch' or 'upgrade')",
     )
     return parser
 
@@ -516,10 +516,9 @@ def run_upgrade(config: BlitzCLIConfig, installer: Optional[Path]) -> int:
     if result != 0:
         _ensure_normal_install(paths)
         logger.warning(
-            "Blitz %s was updated, but patching failed after %d attempts. "
+            "Blitz %s was updated, but the patches could not be applied. "
             "Blitz will run normally without patches.",
             version or "unknown",
-            PATCH_ATTEMPTS,
         )
         return 0
 
