@@ -78,19 +78,31 @@ Write-Step "Installing blitz-unlock Python package"
 Write-Ok "blitz-unlock installed"
 
 # Add user Scripts directory to PATH so the `blitz` console script works.
-$userScripts = Join-Path ([System.Environment]::GetFolderPath("UserProfile")) "AppData\Local\Python\pythoncore-3.14-64\Scripts"
-# Generic: find the Python user Scripts dir
 $pyVer = & $PyCmd --version 2>$null
+$userScripts = $null
 if ($pyVer -match "Python (\d+)\.(\d+)") {
     $major = $Matches[1]
     $minor = $Matches[2]
-    $candidate = Join-Path ([System.Environment]::GetFolderPath("UserProfile")) "AppData\Local\Python\pythoncore-$major.$minor-64\Scripts"
-    if (Test-Path $candidate) { $userScripts = $candidate }
+    $candidates = @(
+        Join-Path $env:LOCALAPPDATA "Python\Python$major$minor\Scripts",
+        Join-Path $env:LOCALAPPDATA "Programs\Python\Python$major$minor\Scripts",
+        Join-Path ([System.Environment]::GetFolderPath("UserProfile")) "AppData\Local\Python\pythoncore-$major.$minor-64\Scripts",
+        Join-Path ([System.Environment]::GetFolderPath("UserProfile")) "AppData\Roaming\Python\Python$major\Scripts",
+    )
+    foreach ($c in $candidates) {
+        if (Test-Path $c) { $userScripts = $c; break }
+    }
 }
-if (Test-Path $userScripts) {
+if (-not $userScripts) {
+    $found = Get-ChildItem -Path $env:LOCALAPPDATA -Filter "blitz.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($found) { $userScripts = $found.DirectoryName }
+}
+if ($userScripts) {
     $env:PATH = "$userScripts;$env:PATH"
     [System.Environment]::SetEnvironmentVariable("Path", "$userScripts;$([System.Environment]::GetEnvironmentVariable("Path", "User"))", "User")
     Write-Ok "Added $userScripts to PATH"
+} else {
+    Write-Warn "Could not find Python user Scripts directory. You may need to add it to PATH manually to run 'blitz'."
 }
 
 # ── Run ───────────────────────────────────────────────────────────────────────
