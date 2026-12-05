@@ -181,7 +181,7 @@ Write-Ok "Config written to $configPath"
 # ── Apply patches ───────────────────────────────────────────────────────────────
 
 Write-Step "Applying patches to Blitz"
-& blitz patch --config $configPath
+& $PyCmd -m blitz_cli.cli patch --config $configPath
 if ($LASTEXITCODE -eq 0) {
     Write-Ok "Patching complete - Blitz Pro features are now active."
 } else {
