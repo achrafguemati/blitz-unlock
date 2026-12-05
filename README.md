@@ -23,6 +23,9 @@ to the Blitz client files on your own machine and are fully reversible with
   unpatched build (never from an already-patched one).
 - The Windows installer launches Blitz after patching and **auto-rolls back** if
   it fails to stay running.
+- Updates always install the latest Blitz build first and patch afterwards. If
+  the build is unsupported or patching fails twice, Blitz is left running
+  normally without patches instead of being broken.
 
 
 ## Install
@@ -49,14 +52,40 @@ blitz
 curl -fsSL https://raw.githubusercontent.com/achrafguemati/blitz-unlock/main/install.sh | bash
 ```
 
-**Windows (PowerShell)**
+**Windows (one-click)**
+
+1. Download [install.bat](https://github.com/achrafguemati/blitz-unlock/releases/latest/download/install.bat).
+2. Double-click it. If Windows SmartScreen warns about the downloaded file,
+   choose **More info** -> **Run anyway** to continue.
+
+The batch file installs Python 3.12 and Node.js LTS with `winget` when they are
+missing, installs the latest release (falling back to the `main` source zip),
+writes the recommended patch configuration, updates Blitz, applies the patches,
+and verifies that Blitz starts. If patching breaks Blitz, it rolls back to the
+pristine files automatically.
+
+It can also be run from a terminal:
+
+```bat
+install.bat --dry-run
+install.bat --verbose
+install.bat --yes
+```
+
+The batch invokes the CLI as `python -m blitz_cli`, so the `blitz` command does
+not need to be on `PATH`.
+
+**Windows (PowerShell one-liner)**
 
 ```powershell
 iwr -useb https://raw.githubusercontent.com/achrafguemati/blitz-unlock/main/install.ps1 | iex
 ```
 
-The installers fetch the repository, install Python/Node.js dependencies, and
-run `blitz` against your Blitz installation.
+The PowerShell script is only a bootstrap; it downloads `install.bat` and runs
+the same flow.
+
+The installers use the latest release wheel when one is available, and
+otherwise use the current `main` branch.
 
 ## Usage
 

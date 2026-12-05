@@ -2,6 +2,33 @@
 
 All notable changes to blitz-unlock are documented in this file.
 
+## [2.3.1] — 2026-12-05
+
+### Added
+- One-click Windows installer (`install.bat`). It installs Python 3.12 and
+  Node.js LTS with `winget` when they are missing, installs the latest release
+  wheel (falling back to the `main` source zip), writes the recommended patch
+  configuration, runs the safe update, verifies that Blitz starts, and rolls
+  back if patching breaks it.
+- Tagged releases publish `install.bat`, `blitz-unlock-wheel.zip`, the wheel
+  and sdist, and `SHA256SUMS.txt`.
+
+### Changed
+- `install.ps1` is now a small bootstrap that downloads and runs `install.bat`
+  instead of keeping a separate, outdated patch configuration flow.
+- The Windows install documentation now covers the one-click batch and its
+  `--dry-run`, `--verbose`, and `--yes` options.
+
+### Fixed
+- `--dry-run` no longer downloads the Blitz installer for `upgrade` or
+  `install`.
+- The native `blitz_core.node.orig` backup is refreshed when a new Blitz build
+  ships a different pristine native module, so a failed patch cannot restore an
+  older core.
+- The `@electron/asar` repack CLI is pinned to 3.4.1 for reproducible output
+  and Node.js 18 compatibility.
+- Temporary Blitz installer downloads are cleaned up at process exit.
+
 ## [2.3.0] — 2026-12-05
 
 ### Added

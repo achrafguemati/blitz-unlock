@@ -218,6 +218,7 @@ def test_repack_asar_passes_single_unpack_glob(monkeypatch, tmp_path):
     repack_asar(src, out, glob, "node", "npm", "npx")
 
     cmd = commands[-1]
+    assert "@electron/asar@3.4.1" in cmd
     assert cmd.count("--unpack") == 1
     assert cmd[cmd.index("--unpack") + 1] == glob
 
@@ -665,6 +666,42 @@ def test_run_upgrade_skips_reinstall_when_already_latest(monkeypatch, tmp_path):
     assert run_upgrade(BlitzCLIConfig(), None) == 0
 
 
+def test_run_upgrade_dry_run_never_downloads_or_touches_blitz(monkeypatch, tmp_path):
+    import blitz_cli.cli as cli_mod
+
+    paths = _upgrade_paths(tmp_path)
+    _mock_upgrade_platform(monkeypatch, cli_mod, paths)
+    monkeypatch.setattr(cli_mod, "_read_installed_version", lambda _p: BlitzVersion.parse("3.0.35"))
+    monkeypatch.setattr(
+        cli_mod,
+        "get_update_info",
+        lambda _i: (BlitzVersion.parse("3.0.37"), "https://example/Blitz.exe"),
+    )
+    monkeypatch.setattr(cli_mod, "download_installer", lambda *_a: pytest.fail("must not download"))
+    monkeypatch.setattr(
+        cli_mod, "_install_from_installer", lambda *_a: pytest.fail("must not install")
+    )
+    monkeypatch.setattr(
+        cli_mod, "_snapshot_before_update", lambda *_a: pytest.fail("must not snapshot")
+    )
+    monkeypatch.setattr(
+        cli_mod, "run_patch_on_installed", lambda *_a: pytest.fail("must not patch")
+    )
+
+    assert run_upgrade(BlitzCLIConfig(dry_run=True), None) == 0
+
+
+def test_run_install_only_dry_run_never_downloads(monkeypatch, tmp_path):
+    import blitz_cli.cli as cli_mod
+
+    paths = _upgrade_paths(tmp_path)
+    _mock_upgrade_platform(monkeypatch, cli_mod, paths)
+    monkeypatch.setattr(cli_mod, "get_installer_url", lambda _i: "https://example/Blitz.exe")
+    monkeypatch.setattr(cli_mod, "download_installer", lambda *_a: pytest.fail("must not download"))
+
+    assert cli_mod.run_install_only(BlitzCLIConfig(dry_run=True), None) == 0
+
+
 def test_run_upgrade_installs_and_falls_back_to_normal_when_patch_fails(monkeypatch, tmp_path):
     import blitz_cli.cli as cli_mod
 
@@ -868,6 +905,25 @@ def test_native_core_patch_is_idempotent_and_restorable(tmp_path):
     restored = ensure_pristine_core(core)
     assert restored == backup
     assert core_state(core) == "pristine"
+
+
+def test_native_core_backup_refreshes_when_build_changes(tmp_path):
+    from blitz_cli.native_patch import (
+        _PRISTINE_SIGNATURE,
+        core_state,
+        ensure_pristine_core,
+    )
+
+    core = tmp_path / "blitz_core.node"
+    _write_fake_core(core)
+    backup = ensure_pristine_core(core)
+    assert backup is not None
+
+    # Simulate an update writing a different pristine native module.
+    core.write_bytes(b"\x01" * 64 + _PRISTINE_SIGNATURE + b"\x00" * 64)
+    assert ensure_pristine_core(core) == backup
+    assert backup.read_bytes() == core.read_bytes()
+    assert core_state(backup) == "pristine"
 
 
 def test_native_core_rejects_unknown_layout(tmp_path):

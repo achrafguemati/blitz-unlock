@@ -1,0 +1,6 @@
+# Batch files must keep CRLF line endings on every platform, including the
+# Linux release runner that uploads install.bat as a release asset.
+install.bat text eol=crlf
+
+# Shell installers are executed on macOS/Linux.
+*.sh text eol=lf

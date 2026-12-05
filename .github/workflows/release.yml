@@ -1,0 +1,79 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the tagged tree
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip build
+          pip install -r requirements-dev.txt
+          pip install -e .
+
+      - name: Verify the tag matches the package version
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag_version="${GITHUB_REF_NAME#v}"
+          pyproject_version=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          package_version=$(python -c "import blitz_cli; print(blitz_cli.__version__)")
+          if [ "$tag_version" != "$pyproject_version" ] || [ "$tag_version" != "$package_version" ]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match pyproject (${pyproject_version}) and package (${package_version})."
+            exit 1
+          fi
+
+      - name: Run checks
+        run: |
+          ruff check src tests
+          black --check src tests
+          mypy src
+          python tools/build_update_badge.py --check
+          pytest -q
+
+      - name: Build distributions
+        run: python -m build
+
+      - name: Assemble release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          cp install.bat release-assets/
+          python - <<'PY'
+          from pathlib import Path
+
+          path = Path("release-assets/install.bat")
+          text = path.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+          path.write_bytes(text)
+          PY
+          cp dist/*.whl dist/*.tar.gz release-assets/
+          (cd release-assets && zip -j blitz-unlock-wheel.zip ./*.whl)
+          (cd release-assets && sha256sum install.bat blitz-unlock-wheel.zip ./*.whl ./*.tar.gz > SHA256SUMS.txt)
+
+      - name: Publish the GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          fail_on_unmatched_files: true
+          generate_release_notes: true

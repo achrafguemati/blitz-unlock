@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import List, Literal, Optional, Sequence
 
 from .exceptions import PatchError
+from .hashes import sha256_file
 from .logging import get_logger
 
 logger = get_logger()
@@ -81,7 +82,13 @@ def ensure_pristine_core(path: Path) -> Optional[Path]:
     state = core_state(path)
 
     if state == "pristine":
-        if not backup.exists() or core_state(backup) != "pristine":
+        # Always mirror the live pristine module. A stale .orig from an older
+        # Blitz build must never be restored over a newer native module.
+        if (
+            not backup.exists()
+            or core_state(backup) != "pristine"
+            or sha256_file(backup) != sha256_file(path)
+        ):
             shutil.copy2(path, backup)
             logger.info("Saved pristine native backup: %s", backup.name)
         return backup

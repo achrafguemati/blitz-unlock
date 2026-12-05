@@ -19,6 +19,11 @@ from .logging import get_logger
 
 logger = get_logger()
 
+# Pin the packer. An unpinned ``npx`` fetch can silently move to a release that
+# requires a newer Node.js than the user has, which would break patching at the
+# worst possible moment. 3.4.x supports Node.js 18+ and the CLI flags used here.
+ASAR_CLI = "@electron/asar@3.4.1"
+
 
 def require_node_tools() -> Tuple[str, str, str]:
     """Locate node, npm, and npx on PATH.
@@ -165,7 +170,7 @@ def extract_asar(src: Path, dest: Path, node_path: str, npx_path: str) -> None:
     dest.mkdir(parents=True, exist_ok=True)
     try:
         subprocess.run(
-            [npx_path, "--yes", "@electron/asar", "extract", str(src), str(dest)],
+            [npx_path, "--yes", ASAR_CLI, "extract", str(src), str(dest)],
             check=True,
             capture_output=True,
             stdin=subprocess.DEVNULL,
@@ -224,7 +229,7 @@ def repack_asar(
         cmd = [
             npx_path,
             "--yes",
-            "@electron/asar",
+            ASAR_CLI,
             "pack",
             str(src),
             str(out),

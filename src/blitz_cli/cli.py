@@ -435,9 +435,25 @@ def run_upgrade(config: BlitzCLIConfig, installer: Optional[Path]) -> int:
                 "Blitz %s is already the latest published build; patching without " "reinstalling.",
                 current_version,
             )
+            if config.dry_run:
+                logger.info(
+                    "[dry-run] Would patch the installed Blitz %s in place " "(up to %d attempts).",
+                    current_version,
+                    PATCH_ATTEMPTS,
+                )
+                return 0
         else:
             if latest_version is not None:
                 logger.info("Latest published Blitz build: %s", latest_version)
+            if config.dry_run:
+                logger.info(
+                    "[dry-run] Would download %s, install Blitz %s, and patch it "
+                    "(up to %d attempts).",
+                    url,
+                    latest_version or "latest",
+                    PATCH_ATTEMPTS,
+                )
+                return 0
             installer_path = download_installer(url, config)
 
     if config.dry_run:
@@ -533,6 +549,9 @@ def run_install_only(config: BlitzCLIConfig, installer: Optional[Path]) -> int:
 
     if installer is None:
         url = get_installer_url(info)
+        if config.dry_run:
+            logger.info("[dry-run] Would download %s and install Blitz.", url)
+            return 0
         installer_path = download_installer(url, config)
     else:
         installer_path = installer

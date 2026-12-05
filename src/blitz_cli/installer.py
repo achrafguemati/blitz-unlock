@@ -6,7 +6,9 @@ checksums, and running platform-specific installation.
 
 from __future__ import annotations
 
+import atexit
 import re
+import shutil
 import tempfile
 from pathlib import Path
 from typing import Optional, Tuple
@@ -140,7 +142,11 @@ def download_installer(
     Raises:
         VerificationError: On download or checksum failure.
     """
-    dest = Path(tempfile.mkdtemp()) / Path(url).name
+    dest_dir = Path(tempfile.mkdtemp(prefix="blitz-installer-"))
+    # The installer is only needed for this process. Clean it up on exit so a
+    # 140 MB download is not left behind after every upgrade.
+    atexit.register(shutil.rmtree, dest_dir, True)
+    dest = dest_dir / Path(url).name
     logger.info("Downloading Blitz installer from %s", url)
 
     try:
