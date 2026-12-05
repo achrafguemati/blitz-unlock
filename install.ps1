@@ -188,6 +188,42 @@ if ($LASTEXITCODE -eq 0) {
     Write-Fail "Patching failed. Run blitz patch --config $configPath --verbose for details."
 }
 
+# ── Auto-verify patching worked ───────────────────────────────────────────────
+
+Write-Step "Verifying Blitz installation"
+$statusProcess = Start-Process -FilePath $PyCmd -ArgumentList "-m", "blitz_cli.cli", "status" -Wait -NoNewWindow -PassThru -RedirectStandardOutput "$env:TEMP\blitz-status-out.txt" -RedirectStandardError "$env:TEMP\blitz-status-err.txt"
+$statusOutput = Get-Content "$env:TEMP\blitz-status-out.txt" -Raw -ErrorAction SilentlyContinue
+
+$blitzOk = $false
+if ($statusOutput -match "Blitz installed:\s+True") {
+    $blitzOk = $true
+    Write-Ok "Blitz is installed and responding."
+    if ($statusOutput -match "Blitz version:\s+([\d.]+)") {
+        Write-Ok "Blitz version detected: $($Matches[1])"
+    } else {
+        Write-Warn "Blitz version could not be detected from ASAR."
+    }
+    if ($statusOutput -match "Backup snapshots:\s+(.+)") {
+        $snapText = $Matches[1].Trim()
+        if ($snapText -and $snapText -ne "none") {
+            Write-Ok "Backup snapshot available."
+        } else {
+            Write-Warn "No backup snapshots found."
+        }
+    }
+} else {
+    Write-Fail "Blitz status check could not confirm installation."
+}
+
+if ($blitzOk) {
+    Write-Ok ""
+    Write-Ok "=== BLITZ PRO IS NOW ACTIVE ==="
+    Write-Ok "Run Blitz to confirm Pro features are unlocked."
+    Write-Ok "If Blitz crashes or fails to launch, run: blitz rollback"
+} else {
+    Write-Fail "Blitz may not be patched correctly. Run: blitz status --verbose"
+}
+
 Write-Host ""
 Write-Host "  blitz status       Show installation and version status" -ForegroundColor DarkGray
 Write-Host "  blitz rollback     Roll back to the last backup snapshot" -ForegroundColor DarkGray
