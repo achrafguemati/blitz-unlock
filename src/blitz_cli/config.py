@@ -1,4 +1,4 @@
-"""Configuration management for blitz-cli.
+"""Configuration management for blitz-unlock.
 
 Configuration is loaded from ``~/.config/blitz-unlock/config.yaml`` (or
 ``config.toml``), the legacy ``~/.config/blitz-cli/`` path, an explicit

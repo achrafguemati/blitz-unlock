@@ -12,7 +12,7 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional, cast
 
 from .exceptions import DependencyError, PlatformError
 from .logging import get_logger
@@ -73,31 +73,36 @@ def _windows_registry_candidates() -> list[Path]:
     except ImportError:  # pragma: no cover - Windows always has winreg
         return []
 
+    # typeshed only exposes winreg's constants on Windows; casting keeps the
+    # Windows-only block type-checkable when CI runs mypy on Linux/macOS.
+    registry = cast(Any, winreg)
     candidates: list[Path] = []
     uninstall_root = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
-    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
-        for view_flag in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
+    for hive in (registry.HKEY_CURRENT_USER, registry.HKEY_LOCAL_MACHINE):
+        for view_flag in (registry.KEY_WOW64_64KEY, registry.KEY_WOW64_32KEY):
             try:
-                root = winreg.OpenKey(hive, uninstall_root, 0, winreg.KEY_READ | view_flag)
+                root = registry.OpenKey(hive, uninstall_root, 0, registry.KEY_READ | view_flag)
             except OSError:
                 continue
             try:
                 index = 0
                 while True:
                     try:
-                        subkey_name = winreg.EnumKey(root, index)
+                        subkey_name = registry.EnumKey(root, index)
                     except OSError:
                         break
                     index += 1
                     try:
-                        with winreg.OpenKey(root, subkey_name) as subkey:
-                            display_name = str(winreg.QueryValueEx(subkey, "DisplayName")[0] or "")
+                        with registry.OpenKey(root, subkey_name) as subkey:
+                            display_name = str(
+                                registry.QueryValueEx(subkey, "DisplayName")[0] or ""
+                            )
                             if "blitz" not in display_name.lower():
                                 continue
-                            install_location = winreg.QueryValueEx(subkey, "InstallLocation")[0]
+                            install_location = registry.QueryValueEx(subkey, "InstallLocation")[0]
                             if install_location:
                                 candidates.append(Path(str(install_location)))
-                            display_icon = winreg.QueryValueEx(subkey, "DisplayIcon")[0]
+                            display_icon = registry.QueryValueEx(subkey, "DisplayIcon")[0]
                             if display_icon:
                                 icon_path = Path(str(display_icon).strip('"').split(",")[0])
                                 candidates.append(icon_path.parent)

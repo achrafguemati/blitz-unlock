@@ -28,6 +28,10 @@ dev = [
     "ruff>=0.5.0",
     "mypy>=1.10.0",
     "types-PyYAML>=6.0.12",
+    # mypy targets Python 3.10, where the tomllib backport is a runtime
+    # dependency; install it unconditionally so type checking is identical on
+    # every interpreter.
+    "tomli>=2.0.1",
 ]
 
 [project.scripts]
