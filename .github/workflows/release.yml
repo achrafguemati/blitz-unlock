@@ -57,6 +57,7 @@ jobs:
           mypy src
           python tools/build_update_badge.py --check
           bash -n install.sh
+          shellcheck install.sh
           pytest -q
 
       - name: Build distributions

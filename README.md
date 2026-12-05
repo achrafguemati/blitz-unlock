@@ -388,7 +388,7 @@ blitz rollback --list
 
   ```bash
   sha256sum -c SHA256SUMS.txt
-  gh attestation verify blitz_unlock-2.4.0-py3-none-any.whl \
+  gh attestation verify blitz_unlock-2.4.1-py3-none-any.whl \
     --repo achrafguemati/blitz-unlock
   ```
 - Patch files are JSON schema-validated. Absolute paths and `..` traversal are
@@ -455,6 +455,7 @@ black --check src tests tools
 mypy src
 pytest -v
 bash -n install.sh          # macOS/Linux installer syntax
+shellcheck install.sh       # when installed
 
 # Build the package
 python -m build

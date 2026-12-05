@@ -2,6 +2,16 @@
 
 All notable changes to blitz-unlock are documented in this file.
 
+## [2.4.1] — 2026-12-06
+
+### Fixed
+- `install.bat` exits non-zero for an unknown option instead of printing the
+  usage text and reporting success to the calling script.
+- `install.sh` no longer declares an unused install directory.
+
+### Changed
+- CI and release checks now run ShellCheck on `install.sh`.
+
 ## [2.4.0] — 2026-12-06
 
 ### Added

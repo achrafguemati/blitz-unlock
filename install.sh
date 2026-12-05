@@ -5,7 +5,6 @@
 # Installs blitz-unlock as a Python package and runs it against your Blitz install.
 set -euo pipefail
 
-INSTALL_DIR="$HOME/.blitz-unlock"
 REPO="${BLITZ_CLI_REPO:-https://github.com/achrafguemati/blitz-unlock.git}"
 
 step() { echo; echo ">> $*"; }

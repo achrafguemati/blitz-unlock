@@ -59,6 +59,7 @@ if /I "%~1"=="-y" (
     goto :ParseArgs
 )
 echo Unknown option: %~1
+set "RC=1"
 echo.
 goto :Usage
 
@@ -241,7 +242,6 @@ echo latest blitz-unlock release, updates Blitz, applies the recommended
 echo patches, and verifies that Blitz starts. The release download is
 echo checked against the published SHA-256 checksums. If patching breaks
 echo Blitz, it rolls back to the pristine files.
-set "RC=0"
 goto :Finish
 
 :DownloadFailed

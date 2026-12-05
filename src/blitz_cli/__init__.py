@@ -12,7 +12,7 @@ from typing import Any
 from .exceptions import BlitzCLIError
 from .version import BlitzVersion
 
-__version__ = "2.4.0"
+__version__ = "2.4.1"
 __all__ = ["main", "BlitzCLIError", "BlitzVersion", "__version__"]
 
 
