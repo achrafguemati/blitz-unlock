@@ -141,6 +141,33 @@ if (-not $blitzInstalled) {
     $needsInstall = $false
 }
 
+# ── Version compatibility check ─────────────────────────────────────────────
+
+$supportedVersions = @("1.4.2", "1.4.3")
+$versionSupported = $false
+foreach ($sv in $supportedVersions) {
+    if ($blitzVersion -eq $sv) {
+        $versionSupported = $true
+        break
+    }
+}
+
+if (-not $versionSupported -and $blitzVersion) {
+    Write-Fail ""
+    Write-Fail "!!! WARNING !!!"
+    Write-Fail "Your Blitz version ($blitzVersion) is NOT supported by this patcher."
+    Write-Fail "Supported versions: $($supportedVersions -join ', ')"
+    Write-Fail "Patching an unsupported version may break Blitz and prevent it from launching."
+    Write-Fail ""
+    $confirm = Read-Host "Do you want to patch anyway? (y/n)"
+    if ($confirm -ne "y" -and $confirm -ne "Y") {
+        Write-Ok "Patch aborted. Blitz files left unchanged."
+        Write-Ok "Run Blitz normally - it should work with the original files."
+        exit 0
+    }
+    Write-Warn "Proceeding at your own risk..."
+}
+
 # ── Install Blitz if needed ─────────────────────────────────────────────────────
 
 if ($needsInstall) {
