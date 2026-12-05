@@ -40,7 +40,10 @@ DESCRIPTION = (
 
 
 def _sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    # Hash the logical file content so a CRLF checkout (Windows CI) produces
+    # the same digest as an LF checkout.
+    data = path.read_bytes().replace(b"\r\n", b"\n")
+    return hashlib.sha256(data).hexdigest()
 
 
 def package_version() -> str:
