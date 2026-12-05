@@ -10,6 +10,8 @@ All notable changes to blitz-unlock are documented in this file.
   six-hour interval; the renderer still performs no network requests.
 - A note in the panel clarifying that download buttons only open the official
   page and that Blitz auto-update stays disabled.
+- The manifest is fetched through the explicit `refs/heads/main` path so a manual
+  check is not served a stale GitHub raw CDN response.
 
 ### Changed
 - The "Blitz update ready" action names the target build (for example,

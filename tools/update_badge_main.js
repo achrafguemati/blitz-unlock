@@ -1,8 +1,10 @@
   /* blitz-unlock:update-badge */
   const installBlitzUnlockBadge = (browserView) => {
     const PATCH_VERSION = "__PATCH_VERSION__";
+    // Use the explicit refs path: GitHub's raw CDN keeps the short ``main``
+    // alias cached for several minutes, which made manual checks look stale.
     const MANIFEST_URL =
-      "https://raw.githubusercontent.com/achrafguemati/blitz-unlock/main/patch-manifest.json";
+      "https://raw.githubusercontent.com/achrafguemati/blitz-unlock/refs/heads/main/patch-manifest.json";
     const FEED_URL = "https://blitz-main.blitz.gg/latest.yml";
     const RELEASE_URL =
       "https://github.com/achrafguemati/blitz-unlock/releases/latest";
