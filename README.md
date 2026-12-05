@@ -129,13 +129,17 @@ e.g. `BLITZ_CLI_VERBOSE=1`.
 
 ## Supported Blitz versions
 
-Patches are authored against Blitz **3.0.35** (the current 3.0.x line). They are
-matched by exact source anchors; if a future build changes those lines, the
-patch is skipped automatically rather than corrupting the app.
+Patches are authored against Blitz **3.0.35** (the current 3.0.x line) and are
+matched by exact source anchors. Patching is all-or-nothing: if any enabled
+patch cannot find its anchor, the run aborts **before** the live `app.asar` is
+replaced. Blitz keeps its normal, unpatched files.
 
-Run `blitz status` to check your installed version. By default, unsupported
-versions produce a warning and patching continues; use `--strict-versions` to
-abort on unsupported builds, or `--force` if you know the patches apply.
+Run `blitz status` to check your installed version. Unsupported or unreadable
+versions are rejected by default before anything is changed, so a new build such
+as 3.0.37 keeps running normally until a patch release supports it. `--force`
+tries the patches anyway, but still aborts and rolls back on the first failed
+anchor. `--strict-versions` is accepted for compatibility; strict rejection is
+now the default.
 
 ## Update indicator
 
@@ -159,15 +163,25 @@ The indicator compares three values:
 | Unknown | grey dot | The manifest or feed could not be reached; the check retries automatically. |
 
 Click the shield (or **Details** in the banner) to see the installed and latest
-versions, whether the patch supports the latest build, and a copy button for the
-repatch command. Dismissing a banner only hides that event; a new version brings
-it back.
+versions, whether the patch supports the latest build, a **Check now** button,
+and a copy button for the repatch command. Dismissing a banner only hides that
+event; a new version brings it back.
 
-The check runs on launch and at most once every six hours while Blitz is open.
-It sends no account, machine, or usage data: one GET for the public manifest and
-one GET for Blitz's public version feed (the same feed the official updater
-reads). Disable the patch in `config.yaml` if you prefer no update checks at
-all.
+If Blitz 3.0.37 is published, the panel reports it immediately:
+
+- **Patch supports 3.0.37:** an orange "Blitz 3.0.37 available" state and a
+  **Download Blitz 3.0.37** button. That button only opens the official
+  blitz.gg download page in your browser; nothing is downloaded, installed, or
+  repatched automatically. Install the build, then run `blitz patch --force`.
+- **Patch does not support 3.0.37 yet:** a red "Blitz 3.0.37 - patch pending"
+  state with no download button. Stay on the current build until a patch release
+  lists 3.0.37 as supported.
+
+The check runs on launch, at most once every six hours while Blitz is open, and
+whenever you press **Check now**. It sends no account, machine, or usage data:
+one GET for the public manifest and one GET for Blitz's public version feed (the
+same feed the official updater reads). Disable the patch in `config.yaml` if you
+prefer no update checks at all.
 
 When a new Blitz build is verified, add it to `supported_versions` in
 `patch-manifest.json`, set `latest_blitz_version`, and commit. Bump the package
@@ -190,7 +204,7 @@ the badge reports "update ready" on older builds instead of "patch pending".
 | `privacy-install-ping-off` | Removes the first-install `APP_INSTALL` ping that sends the raw machine id to `science.v2.iesdev.com`. |
 | `privacy-machine-id-file` | Writes the random per-install id to `.machineId` instead of the real hardware id. |
 | `privacy-block-telemetry` | Blocks Blitz science analytics, Google Analytics/GTM and the geo-IP lookup at the Electron session layer. |
-| `update-badge` | Adds the top-bar patch-status indicator and the update banner. It compares the installed Blitz version with the public patch manifest and Blitz's `latest.yml` feed; it does not enable auto-update. |
+| `update-badge` | Adds the top-bar patch-status indicator, the update banner, and a manual **Check now** action. It compares the installed Blitz version with the public patch manifest and Blitz's `latest.yml` feed; it does not enable auto-update. |
 | `ad-block` | Blocks ad/tracking hosts at the Electron session level (disabled by default; conflicts with `privacy-block-telemetry`, enable only one). |
 
 Pro patches change the subscription status reported to the local Blitz client.
@@ -221,8 +235,9 @@ Blitz's side. If a ban matters to you, use a disposable account. No client patch
 can guarantee undetectability.
 
 Updating Blitz is also intentionally disabled: a new build can change the
-source anchors and the native verifier layout. If that happens, the patcher
-skips the affected patch and rolls back rather than corrupting the app; run
+source anchors and the native verifier layout. Unsupported builds are refused
+by default, and any failed anchor aborts the whole run and restores the pristine
+files, so Blitz keeps running normally without patches. Run
 `blitz patch --force` only after confirming the new version is supported. The
 [update indicator](#update-indicator) tells you when a new build is supported so
 you can update on your own schedule.

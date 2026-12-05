@@ -77,6 +77,15 @@ def test_update_badge_renderer_does_not_fetch():
     assert "XMLHttpRequest" not in source
 
 
+def test_update_badge_has_manual_check_bridge():
+    renderer = RENDERER_SOURCE.read_text(encoding="utf-8")
+    main = MAIN_SOURCE.read_text(encoding="utf-8")
+    assert "blitz-unlock:check" in renderer
+    assert '"blitz-unlock:check"' in main
+    assert "console-message" in main
+    assert "check(true)" in main
+
+
 def test_update_badge_patch_applies_and_is_valid_js(tmp_path):
     patches = {p.name: p for p in load_patches(PATCHES_DIR)}
     patch = patches["update-badge"]

@@ -104,12 +104,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--force",
         action="store_true",
-        help="Patch even if the Blitz version is not in the supported list",
+        help="Try patching an unsupported Blitz version (still all-or-nothing)",
     )
     parser.add_argument(
         "--strict-versions",
         action="store_true",
-        help="Abort if Blitz version is not in the supported list (default: warn and continue)",
+        help="Kept for compatibility; unsupported versions are rejected by default",
     )
     parser.add_argument(
         "--list-patches",
@@ -361,26 +361,26 @@ def run_patch_on_installed(
         logger.warning("Could not detect Blitz version")
 
     if not is_version_supported(version, SUPPORTED_BLITZ_VERSIONS):
-        if config.strict_versions:
+        supported = ", ".join(SUPPORTED_BLITZ_VERSIONS)
+        if not config.force:
             logger.error(
-                "Blitz version %s is not in the supported list: %s",
+                "Blitz %s is not supported by blitz-unlock %s (supported: %s).",
                 version or "unknown",
-                ", ".join(SUPPORTED_BLITZ_VERSIONS),
+                __version__,
+                supported,
             )
-            logger.error("Disable --strict-versions to patch anyway.")
+            logger.error("No patch files were changed. Blitz will start normally without patches.")
+            logger.error(
+                "Update blitz-unlock when this build is supported, or use --force "
+                "only after verifying the patch anchors yourself."
+            )
             return 1
-        if config.force:
-            logger.info(
-                "Skipping version check (--force) on Blitz version %s",
-                version or "unknown",
-            )
-        else:
-            logger.warning(
-                "Blitz version %s is not in the supported list: %s — patching anyway. "
-                "Patches may not apply cleanly on this build.",
-                version or "unknown",
-                ", ".join(SUPPORTED_BLITZ_VERSIONS),
-            )
+        logger.warning(
+            "Blitz %s is not in the supported list (%s); trying anyway because "
+            "--force was given. Any failed patch aborts the whole run.",
+            version or "unknown",
+            supported,
+        )
 
     # Kill running Blitz processes so files can be replaced.
     kill_blitz_processes(info, paths.app_dir)
@@ -450,7 +450,9 @@ def run_patch_on_installed(
             src_dir = Path(tmp) / "asar-src"
             extract_asar(paths.asar, src_dir, node_path, npx_path)
 
-            apply_all_patches(src_dir, patches)
+            # All-or-nothing: a single missing anchor aborts before the live
+            # ASAR is replaced, so Blitz keeps its normal, working files.
+            apply_all_patches(src_dir, patches, strict=True)
 
             # Validate the JavaScript of every patched file before touching
             # the live install. A syntax error here means Blitz would not boot.
@@ -502,6 +504,10 @@ def run_patch_on_installed(
         if core_pristine is not None and core_pristine.exists():
             shutil.copy2(core_pristine, paths.blitz_core_node)
             logger.error("Restored pristine %s.", paths.blitz_core_node.name)
+            refreshed = sync_cached_cores(paths.blitz_core_node)
+            if refreshed:
+                logger.error("Restored %d cached native module(s).", refreshed)
+        logger.error("Rollback complete. Blitz will start normally without patches.")
         raise
 
     logger.info("Patching complete.")
@@ -525,7 +531,37 @@ def _ensure_pristine(paths: BlitzPlatformPaths) -> Optional[Path]:
     and no pristine backup is available (meaning we cannot safely proceed).
     """
     if paths.orig_asar.exists():
-        # Always normalize the live ASAR back to the known-pristine copy.
+        live_version: Optional[BlitzVersion] = None
+        orig_version: Optional[BlitzVersion] = None
+        try:
+            live_version = read_blitz_version(paths.asar)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            orig_version = read_blitz_version(paths.orig_asar)
+        except Exception:  # noqa: BLE001
+            pass
+
+        if live_version is not None and orig_version is not None and live_version != orig_version:
+            # A Blitz update replaced app.asar but left the pristine copy from
+            # the previous build. Never downgrade the live build to stale files.
+            if _asar_has_patch_marker(paths.asar):
+                logger.error(
+                    "Live app.asar is Blitz %s but the pristine backup is %s. "
+                    "The patched build cannot be recovered automatically.",
+                    live_version,
+                    orig_version,
+                )
+                return None
+            shutil.copy2(paths.asar, paths.orig_asar)
+            logger.info(
+                "Blitz %s detected; refreshed pristine app.asar.orig (was %s).",
+                live_version,
+                orig_version,
+            )
+            return paths.orig_asar
+
+        # Same build: restore the known-pristine copy over any previous patch.
         if sha256_file(paths.orig_asar) != sha256_file(paths.asar):
             shutil.copy2(paths.orig_asar, paths.asar)
             logger.info("Restored app.asar from pristine backup")

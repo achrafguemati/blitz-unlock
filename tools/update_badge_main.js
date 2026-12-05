@@ -63,6 +63,7 @@
     const cache = { payload: null, lastCheck: 0 };
     let retryTimer = null;
     let intervalTimer = null;
+    let inFlight = false;
 
     const basePayload = () => ({
       installed: app.getVersion(),
@@ -96,13 +97,22 @@
       if (retryTimer.unref) retryTimer.unref();
     };
 
-    const check = () => {
+    const check = (force) => {
       const now = Date.now();
-      if (now - cache.lastCheck < 60 * 1000) {
+      if (inFlight) return;
+      if (!force && now - cache.lastCheck < 60 * 1000) {
         push();
         return;
       }
+      inFlight = true;
       cache.lastCheck = now;
+
+      if (force) {
+        cache.payload = Object.assign({}, cache.payload || basePayload(), {
+          checking: true,
+        });
+        push();
+      }
 
       Promise.all([
         fetchText(MANIFEST_URL)
@@ -167,8 +177,17 @@
           });
           push();
           scheduleRetry();
+        })
+        .finally(() => {
+          inFlight = false;
         });
     };
+
+    // Manual "Check now": the renderer logs this exact string, which keeps the
+    // renderer free of Node/IPC access and out of the network stack.
+    browserView.webContents.on("console-message", (event, level, message) => {
+      if (message === "blitz-unlock:check") check(true);
+    });
 
     browserView.webContents.on("did-finish-load", () => {
       if (browserView.webContents.isDestroyed()) return;

@@ -2,6 +2,29 @@
 
 All notable changes to blitz-unlock are documented in this file.
 
+## [2.2.0] — 2026-12-05
+
+### Added
+- **Check now** button in the patch-status panel. It asks the main process to
+  refresh the manifest and Blitz feed immediately instead of waiting for the
+  six-hour interval; the renderer still performs no network requests.
+- A note in the panel clarifying that download buttons only open the official
+  page and that Blitz auto-update stays disabled.
+
+### Changed
+- The "Blitz update ready" action names the target build (for example,
+  "Download Blitz 3.0.37").
+- Patching is now fail-closed. Unsupported or undetectable Blitz versions are
+  rejected by default instead of patched with a warning; `--force` is the
+  explicit override.
+- Patch application is all-or-nothing. If any enabled patch cannot find its
+  anchor, the run aborts and restores the pristine `app.asar` and native module,
+  including cached native copies, so Blitz starts normally without patches.
+- A pristine `app.asar.orig` from an older Blitz build is no longer restored
+  over a newer live build. After a Blitz update, the pristine copy is refreshed
+  from the new unpatched ASAR.
+- Patch version bumped to 2.2.0.
+
 ## [2.1.0] — 2026-12-05
 
 ### Added

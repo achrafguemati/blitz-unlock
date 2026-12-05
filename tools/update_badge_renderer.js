@@ -10,6 +10,9 @@
     var DOWNLOAD_URL = "https://blitz.gg/download";
     var BANNER_KEY = "$blitz:unlock:banner-dismissed";
     var REPATCH_COMMAND = "blitz patch --force";
+    // Main listens for this console message and refreshes immediately.
+    // The renderer itself never performs network requests.
+    var CHECK_SIGNAL = "blitz-unlock:check";
 
     var TONES = {
       ok: {
@@ -168,10 +171,12 @@
           tone: "bad",
           label: "Blitz " + installed + " not supported",
           detail:
-            "This build is not in the supported list. Repatch may fail; wait for a patch release.",
+            "Patching is blocked on this build. Blitz runs normally without patches.",
           banner: true,
           hint:
-            "This Blitz build is not in the patch's supported list. Do not update further; wait for a blitz-unlock release that lists it.",
+            "Stay on Blitz " +
+            installed +
+            ". When a blitz-unlock release supports it, this badge updates and you can repatch.",
         };
       }
 
@@ -196,7 +201,11 @@
           tone: "bad",
           label: "Blitz " + latest + " - patch pending",
           detail:
-            "A newer Blitz build exists, but this patch has not been verified for it yet.",
+            "Blitz " +
+            latest +
+            " is not verified yet. Patching it is blocked; stay on " +
+            installed +
+            ".",
           banner: true,
           butBannerTone: "bad",
           hint:
@@ -204,7 +213,7 @@
             latest +
             " is newer than the patch supports. Stay on Blitz " +
             installed +
-            " for now; a patch update will appear here when it is ready.",
+            "; a patch update will appear here when it is ready.",
         };
       }
 
@@ -263,6 +272,9 @@
         "#blitz-unlock-banner .bu-close:hover{background:#222936 !important;color:#dfe4ee !important}",
         "#blitz-unlock-panel button:hover{filter:brightness(1.1)}",
         "#blitz-unlock-panel button:focus-visible{outline:2px solid #6f9dff;outline-offset:2px}",
+        "#blitz-unlock-panel .bu-check{text-decoration:underline;text-underline-offset:2px}",
+        "#blitz-unlock-panel .bu-check:hover{color:#a9c4ff !important;filter:none}",
+        "#blitz-unlock-panel .bu-check:disabled{color:#6f788a !important;cursor:default;text-decoration:none;filter:none}",
         "@keyframes blitz-unlock-slide{from{transform:translateY(-6px);opacity:0}to{transform:none;opacity:1}}",
         "@keyframes blitz-unlock-pulse{0%,100%{opacity:1}50%{opacity:.45}}",
         ".bu-pulse{animation:blitz-unlock-pulse 1.4s ease-in-out infinite}",
@@ -563,13 +575,45 @@
           "Blitz patch status"
         )
       );
-      titleWrap.appendChild(
+      var metaRow = make(
+        "div",
+        "display:flex;align-items:center;gap:8px;margin-top:3px;color:#8d96a8;font-size:12px;"
+      );
+      metaRow.appendChild(
         make(
-          "div",
-          "margin-top:3px;color:#8d96a8;font-size:12px;",
-          "Checked automatically - " + checkedLabel(state && state.checkedAt)
+          "span",
+          null,
+          state && state.checking
+            ? "Checking now..."
+            : "Checked automatically - " + checkedLabel(state && state.checkedAt)
         )
       );
+      var checkBtn = make(
+        "button",
+        "border:0;background:transparent;color:#7ea6ff;font:600 12px Inter,system-ui,sans-serif;padding:0;cursor:pointer;",
+        state && state.checking ? "Checking..." : "Check now"
+      );
+      checkBtn.type = "button";
+      checkBtn.className = "bu-check";
+      checkBtn.setAttribute("aria-label", "Check for Blitz and patch updates now");
+      if (state && state.checking) checkBtn.disabled = true;
+      checkBtn.addEventListener("click", function () {
+        if (checkBtn.disabled) return;
+        checkBtn.disabled = true;
+        checkBtn.textContent = "Checking...";
+        try {
+          // Console messages are the renderer-to-main bridge; the main
+          // process listens for this exact string.
+          console.info(CHECK_SIGNAL);
+        } catch (e) {}
+        setTimeout(function () {
+          if (!checkBtn.isConnected) return;
+          checkBtn.disabled = false;
+          checkBtn.textContent = "Check now";
+        }, 15000);
+      });
+      metaRow.appendChild(checkBtn);
+      titleWrap.appendChild(metaRow);
       var close = make(
         "button",
         "border:0;background:transparent;color:#8d96a8;font-size:20px;line-height:1;cursor:pointer;padding:2px 4px;border-radius:6px;",
@@ -672,12 +716,14 @@
       actions.appendChild(copyBtn);
 
       if (info.key.indexOf("blitz-ready:") === 0) {
+        var nextBlitz = normalize(state && state.latestBlitz);
         var downloadBtn = make(
           "button",
           "flex:1 1 120px;height:34px;border-radius:8px;border:1px solid #2a303c;background:#1a1f28;color:#dfe4ee;font:600 12px Inter,system-ui,sans-serif;cursor:pointer;",
-          "Download Blitz"
+          nextBlitz ? "Download Blitz " + nextBlitz : "Download Blitz"
         );
         downloadBtn.type = "button";
+        downloadBtn.title = "Opens blitz.gg/download in your browser";
         downloadBtn.addEventListener("click", function () {
           openExternal(state && state.downloadUrl, DOWNLOAD_URL);
         });
@@ -700,7 +746,14 @@
         make(
           "div",
           "margin-top:12px;color:#6f788a;font-size:11px;",
-          "The update check runs on launch and at most every 6 hours while Blitz is open. It sends no account, machine, or usage data."
+          "Download buttons only open the official page in your browser; nothing is downloaded or installed automatically. Blitz auto-update stays disabled."
+        )
+      );
+      body.appendChild(
+        make(
+          "div",
+          "margin-top:6px;color:#6f788a;font-size:11px;",
+          "Checks run on launch, at most every 6 hours, and whenever you choose Check now. They send no account, machine, or usage data."
         )
       );
 

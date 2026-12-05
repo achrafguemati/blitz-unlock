@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -15,7 +16,12 @@ from blitz_cli.asar import (
     require_node_tools,
 )
 from blitz_cli.backup import BackupEntry, BackupManager, BackupManifest
-from blitz_cli.cli import _asar_has_patch_marker, _validate_js_syntax
+from blitz_cli.cli import (
+    _asar_has_patch_marker,
+    _ensure_pristine,
+    _validate_js_syntax,
+    run_patch_on_installed,
+)
 from blitz_cli.config import BlitzCLIConfig, load_config
 from blitz_cli.exceptions import (
     BackupError,
@@ -27,7 +33,12 @@ from blitz_cli.exceptions import (
     VersionError,
 )
 from blitz_cli.hashes import sha256_bytes, sha256_file, verify_sha256
-from blitz_cli.patch_engine import Patch, apply_patch, load_patches
+from blitz_cli.patch_engine import (
+    Patch,
+    apply_all_patches,
+    apply_patch,
+    load_patches,
+)
 from blitz_cli.platform import (
     PlatformInfo,
     resolve_platform_paths,
@@ -367,6 +378,27 @@ def test_patch_insert_after_regex():
         assert 'write("currentOTAVersion", version)' in text
 
 
+def test_apply_all_patches_strict_aborts_on_first_failure(tmp_path):
+    target = tmp_path / "foo.js"
+    target.write_text("anchor")
+    good = Patch(
+        name="good",
+        file="foo.js",
+        patch_type="replace",
+        find="anchor",
+        replace="patched",
+    )
+    bad = Patch(
+        name="bad",
+        file="foo.js",
+        patch_type="replace",
+        find="missing",
+        replace="x",
+    )
+    with pytest.raises(PatchError, match="bad"):
+        apply_all_patches(tmp_path, [good, bad], strict=True)
+
+
 def test_patch_path_traversal_rejected():
     with pytest.raises(PatchError):
         Patch.from_dict(
@@ -458,6 +490,86 @@ def test_asar_has_patch_marker(tmp_path):
 
 def test_asar_has_patch_marker_missing_file(tmp_path):
     assert _asar_has_patch_marker(tmp_path / "does-not-exist.asar") is False
+
+
+@pytest.mark.parametrize(
+    "version",
+    [None, BlitzVersion.parse("3.0.37")],
+    ids=["unknown", "newer"],
+)
+def test_run_patch_rejects_unsupported_version(monkeypatch, tmp_path, version):
+    import blitz_cli.cli as cli_mod
+
+    asar = tmp_path / "app.asar"
+    asar.write_bytes(b"fake asar")
+    paths = SimpleNamespace(asar=asar, app_dir=tmp_path)
+    config = BlitzCLIConfig()
+    monkeypatch.setattr(cli_mod, "read_blitz_version", lambda p: version)
+    touched = []
+    monkeypatch.setattr(cli_mod, "kill_blitz_processes", lambda *a: touched.append("kill"))
+    monkeypatch.setattr(cli_mod, "_ensure_pristine", lambda p: touched.append("pristine"))
+
+    assert run_patch_on_installed(config, paths, SimpleNamespace()) == 1
+    assert touched == []
+
+
+def test_ensure_pristine_refreshes_after_blitz_update(monkeypatch, tmp_path):
+    import blitz_cli.cli as cli_mod
+
+    live = tmp_path / "app.asar"
+    orig = tmp_path / "app.asar.orig"
+    live.write_bytes(b"new pristine build")
+    orig.write_bytes(b"old pristine build")
+    versions = {
+        live: BlitzVersion.parse("3.0.37"),
+        orig: BlitzVersion.parse("3.0.35"),
+    }
+    monkeypatch.setattr(cli_mod, "read_blitz_version", lambda p: versions[p])
+    monkeypatch.setattr(cli_mod, "_asar_has_patch_marker", lambda p: False)
+
+    result = _ensure_pristine(SimpleNamespace(asar=live, orig_asar=orig))
+
+    assert result == orig
+    assert live.read_bytes() == b"new pristine build"
+    assert orig.read_bytes() == b"new pristine build"
+
+
+def test_ensure_pristine_refuses_patched_version_mismatch(monkeypatch, tmp_path):
+    import blitz_cli.cli as cli_mod
+
+    live = tmp_path / "app.asar"
+    orig = tmp_path / "app.asar.orig"
+    live.write_bytes(b"patched live build")
+    orig.write_bytes(b"old pristine build")
+    versions = {
+        live: BlitzVersion.parse("3.0.37"),
+        orig: BlitzVersion.parse("3.0.35"),
+    }
+    monkeypatch.setattr(cli_mod, "read_blitz_version", lambda p: versions[p])
+    monkeypatch.setattr(cli_mod, "_asar_has_patch_marker", lambda p: True)
+
+    result = _ensure_pristine(SimpleNamespace(asar=live, orig_asar=orig))
+
+    assert result is None
+    assert live.read_bytes() == b"patched live build"
+    assert orig.read_bytes() == b"old pristine build"
+
+
+def test_ensure_pristine_restores_same_version_patch(monkeypatch, tmp_path):
+    import blitz_cli.cli as cli_mod
+
+    live = tmp_path / "app.asar"
+    orig = tmp_path / "app.asar.orig"
+    live.write_bytes(b"patched build")
+    orig.write_bytes(b"pristine build")
+    version = BlitzVersion.parse("3.0.35")
+    monkeypatch.setattr(cli_mod, "read_blitz_version", lambda p: version)
+    monkeypatch.setattr(cli_mod, "_asar_has_patch_marker", lambda p: True)
+
+    result = _ensure_pristine(SimpleNamespace(asar=live, orig_asar=orig))
+
+    assert result == orig
+    assert live.read_bytes() == b"pristine build"
 
 
 def test_validate_js_syntax(tmp_path):
