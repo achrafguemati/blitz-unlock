@@ -13,8 +13,10 @@ Provides the ``blitz`` entry point with subcommands:
 from __future__ import annotations
 
 import argparse
+import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import List, Optional
 
@@ -109,6 +111,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
             "update",
             "rollback",
             "status",
+            "verify",
         ),
         help="Command to run",
     )
@@ -213,6 +216,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             return run_rollback(config)
         if args.command == "status":
             return run_status(config)
+        if args.command == "verify":
+            return run_verify(config)
         parser.error(f"Unknown command: {args.command}")
     except BlitzCLIError as exc:
         logger.error("Error: %s", exc)
@@ -450,31 +455,45 @@ def run_rollback(config: BlitzCLIConfig) -> int:
     info = PlatformInfo.detect()
     paths = resolve_platform_paths(info)
 
+    print(f"Blitz install dir: {paths.app_dir}")
+    print(f"app.asar exists: {paths.asar.exists()}")
+
     backup_dir = paths.app_dir.parent / ".blitz-cli-backups"
+    print(f"Backup dir: {backup_dir}")
+    print(f"Backup dir exists: {backup_dir.exists()}")
+
     backup_mgr = BackupManager(backup_dir)
 
     snapshots = backup_mgr.list_snapshots()
+    print(f"Available snapshots: {snapshots if snapshots else 'none'}")
+
     if not snapshots:
         logger.error("No backup snapshots found in %s", backup_dir)
+        print("Nothing to roll back. Blitz files may already be original.")
         return 1
 
     snapshot = "latest"
     if snapshot not in snapshots:
         logger.error("'latest' snapshot not found")
+        print(f"Available: {', '.join(snapshots)}")
         return 1
 
     # Verify before rollback.
     changed = backup_mgr.verify_snapshot(snapshot)
     if changed:
         logger.error("Backup snapshot integrity check failed: %s", ", ".join(changed))
+        print("Backup files are corrupted. Cannot roll back safely.")
         return 1
 
     # Kill Blitz before restoring files.
+    print("Stopping Blitz processes...")
     kill_blitz_processes(info)
 
     # Restore files.
+    print("Restoring original files from backup...")
     backup_mgr.rollback(snapshot_name=snapshot, target_dir=paths.app_dir, verify_first=False)
     logger.info("Rollback complete. Relaunch Blitz to use the restored files.")
+    print("Rollback complete. Relaunch Blitz to use the restored files.")
     return 0
 
 
@@ -503,6 +522,73 @@ def run_status(config: BlitzCLIConfig) -> int:
         print("Backup snapshots: none")
 
     return 0
+
+
+def run_verify(config: BlitzCLIConfig) -> int:
+    """Verify that Blitz can launch after patching."""
+    info = PlatformInfo.detect()
+    paths = resolve_platform_paths(info)
+
+    print("=== Blitz Verification ===")
+    print()
+
+    # Check installation.
+    if not paths.app_dir.exists():
+        print(f"FAIL: Blitz not installed at {paths.app_dir}")
+        return 1
+    print(f"OK: Blitz install dir: {paths.app_dir}")
+
+    if not paths.asar.exists():
+        print(f"FAIL: app.asar not found at {paths.asar}")
+        return 1
+    print("OK: app.asar exists")
+
+    # Check backup snapshots.
+    backup_dir = paths.app_dir.parent / ".blitz-cli-backups"
+    if backup_dir.exists():
+        snapshots = BackupManager(backup_dir).list_snapshots()
+        if snapshots:
+            print(f"OK: Backup snapshots: {', '.join(snapshots)}")
+        else:
+            print("WARN: No backup snapshots found")
+    else:
+        print("WARN: No backup directory found")
+
+    # Try to launch Blitz.exe.
+    blitz_exe = paths.app_dir / "Blitz.exe"
+    if not blitz_exe.exists():
+        print(f"WARN: Blitz.exe not found at {blitz_exe}")
+        print("      Cannot auto-launch to verify.")
+        return 0
+
+    print("Launching Blitz.exe to verify it starts...")
+    print(f"  {blitz_exe}")
+
+    try:
+        proc = subprocess.Popen(
+            [str(blitz_exe)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except Exception as exc:
+        print(f"FAIL: Could not launch Blitz.exe: {exc}")
+        return 1
+
+    # Wait up to 5 seconds for Blitz to start.
+    time.sleep(3)
+
+    # Check if process is still running.
+    if proc.poll() is None:
+        print("OK: Blitz launched successfully (process is running).")
+        proc.terminate()
+        proc.wait()
+        return 0
+    else:
+        exit_code = proc.poll()
+        print(f"FAIL: Blitz exited immediately with code {exit_code}.")
+        print("      The patched Blitz may not work correctly.")
+        print("      Run: blitz rollback  (to restore original files)")
+        return 1
 
 
 if __name__ == "__main__":

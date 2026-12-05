@@ -183,48 +183,47 @@ Write-Ok "Config written to $configPath"
 Write-Step "Applying patches to Blitz"
 & $PyCmd -m blitz_cli.cli patch --config $configPath
 if ($LASTEXITCODE -eq 0) {
-    Write-Ok "Patching complete - Blitz Pro features are now active."
+    Write-Ok "Patching complete - patches applied to Blitz source."
 } else {
     Write-Fail "Patching failed. Run blitz patch --config $configPath --verbose for details."
 }
 
-# ── Auto-verify patching worked ───────────────────────────────────────────────
+# ── Auto-verify Blitz launches ───────────────────────────────────────────────
 
-Write-Step "Verifying Blitz installation"
-$statusProcess = Start-Process -FilePath $PyCmd -ArgumentList "-m", "blitz_cli.cli", "status" -Wait -NoNewWindow -PassThru -RedirectStandardOutput "$env:TEMP\blitz-status-out.txt" -RedirectStandardError "$env:TEMP\blitz-status-err.txt"
-$statusOutput = Get-Content "$env:TEMP\blitz-status-out.txt" -Raw -ErrorAction SilentlyContinue
+Write-Step "Verifying Blitz launches after patching"
 
-$blitzOk = $false
-if ($statusOutput -match "Blitz installed:\s+True") {
-    $blitzOk = $true
-    Write-Ok "Blitz is installed and responding."
-    if ($statusOutput -match "Blitz version:\s+([\d.]+)") {
-        Write-Ok "Blitz version detected: $($Matches[1])"
-    } else {
-        Write-Warn "Blitz version could not be detected from ASAR."
-    }
-    if ($statusOutput -match "Backup snapshots:\s+(.+)") {
-        $snapText = $Matches[1].Trim()
-        if ($snapText -and $snapText -ne "none") {
-            Write-Ok "Backup snapshot available."
+$blitzExe = Join-Path $env:LOCALAPPDATA "Programs\Blitz\Blitz.exe"
+if (Test-Path $blitzExe) {
+    Write-Ok "Found Blitz.exe at $blitzExe"
+    Write-Ok "Launching Blitz to verify it starts..."
+    $blitzProc = Start-Process -FilePath $blitzExe -Wait -NoNewWindow -PassThru -TimeoutSeconds 10 -ErrorAction SilentlyContinue
+    if ($blitzProc -and $blitzProc.HasExited) {
+        $exitCode = $blitzProc.ExitCode
+        Write-Fail "Blitz exited immediately with code $exitCode."
+        Write-Fail "The patched Blitz does not work correctly."
+        Write-Ok ""
+        Write-Ok "Rolling back to original Blitz files..."
+        & $PyCmd -m blitz_cli.cli rollback
+        if ($LASTEXITCODE -eq 0) {
+            Write-Ok "Rollback complete. Original Blitz files restored."
+            Write-Ok "Run Blitz normally - it should work with the original files."
         } else {
-            Write-Warn "No backup snapshots found."
+            Write-Fail "Rollback failed. Run: blitz rollback --verbose"
         }
+    } else {
+        Write-Ok "OK: Blitz launched successfully."
+        # Try to close it gracefully
+        try { $blitzProc.CloseMainWindow() | Out-Null } catch {}
+        try { Stop-Process -Id $blitzProc.Id -Force -ErrorAction SilentlyContinue } catch {}
     }
 } else {
-    Write-Fail "Blitz status check could not confirm installation."
-}
-
-if ($blitzOk) {
-    Write-Ok ""
-    Write-Ok "=== BLITZ PRO IS NOW ACTIVE ==="
-    Write-Ok "Run Blitz to confirm Pro features are unlocked."
-    Write-Ok "If Blitz crashes or fails to launch, run: blitz rollback"
-} else {
-    Write-Fail "Blitz may not be patched correctly. Run: blitz status --verbose"
+    Write-Warn "Blitz.exe not found at $blitzExe"
+    Write-Warn "Cannot auto-verify. Run Blitz manually to confirm it works."
+    Write-Ok "If Blitz fails to launch, run: blitz rollback"
 }
 
 Write-Host ""
 Write-Host "  blitz status       Show installation and version status" -ForegroundColor DarkGray
 Write-Host "  blitz rollback     Roll back to the last backup snapshot" -ForegroundColor DarkGray
+Write-Host "  blitz verify       Test if Blitz launches correctly" -ForegroundColor DarkGray
 Write-Host ""
