@@ -83,7 +83,8 @@ Options:
 
 ## Configuration
 
-Create `~/.config/blitz-cli/config.yaml` (or `.toml`):
+Create `~/.config/blitz-unlock/config.yaml` (or `.toml`; the legacy
+`~/.config/blitz-cli/` path is still read as a fallback):
 
 ```yaml
 # Patch control
@@ -146,10 +147,18 @@ Back up your data before patching.
 
 Before patching, `blitz-cli` restores the live `app.asar` from a pristine
 `app.asar.orig` (created from the original unpatched build the first time) and
-then snapshots `app.asar` and the Blitz native binaries under
-`~/.blitz-cli-backups` (or next to the Blitz install on each platform). Each
-snapshot is recorded with SHA-256 checksums in a manifest, so a backup can never
-silently become an already-patched build.
+then snapshots `app.asar` and the Blitz native binaries in a
+`.blitz-cli-backups` directory next to the Blitz install (for example
+`%LOCALAPPDATA%\Programs\.blitz-cli-backups`). Each snapshot is recorded with
+SHA-256 checksums in a manifest, so a backup can never silently become an
+already-patched build.
+
+Blitz 3.0.35 ships a native ASAR verifier in
+`resources/binaries/blitz_core.node`. The patcher applies a two-byte fail-open
+fix to that verifier (keeping the instruction length identical), keeps the
+pristine module as `blitz_core.node.orig`, and patches the copies Blitz caches
+under `%APPDATA%\Blitz\blitz-deps\`. Without this, any repacked ASAR makes Blitz
+exit with code 3 and write `E6 Error.` to `crash.log`.
 
 To roll back:
 

@@ -12,6 +12,7 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Optional
 
 from .exceptions import DependencyError, PlatformError
 
@@ -140,21 +141,67 @@ def require_command(name: str) -> str:
     return path
 
 
-def kill_blitz_processes(info: PlatformInfo) -> None:
+def kill_blitz_processes(info: PlatformInfo, app_dir: Optional[Path] = None) -> None:
     """Best-effort termination of running Blitz processes.
 
     Failures are logged but not raised — the caller decides how to handle
     locked files.
+
+    On Windows the CLI entry point is itself named ``blitz.exe`` (console
+    scripts are case-insensitive image names), so name-based ``taskkill``
+    would kill the patcher. When *app_dir* is provided, only processes whose
+    executable path matches the Blitz install are terminated.
     """
     if info.system == "Windows":
+        if app_dir is not None:
+            exe_path = str((app_dir / "Blitz.exe").resolve())
+            script = (
+                "Get-CimInstance Win32_Process -Filter \"Name='Blitz.exe'\" | "
+                "Where-Object { $_.ExecutablePath -eq $env:BLITZ_KILL_EXE } | "
+                "ForEach-Object { Stop-Process -Id $_.ProcessId -Force "
+                "-ErrorAction SilentlyContinue }"
+            )
+            env = dict(os.environ, BLITZ_KILL_EXE=exe_path)
+            subprocess.run(
+                [
+                    "powershell",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    script,
+                ],
+                capture_output=True,
+                stdin=subprocess.DEVNULL,
+                env=env,
+            )
+            return
+
+        # Exclude this process as a fallback when the install path is unknown.
         subprocess.run(
-            ["taskkill", "/F", "/IM", "Blitz.exe", "/T"],
+            [
+                "taskkill",
+                "/F",
+                "/IM",
+                "Blitz.exe",
+                "/T",
+                "/FI",
+                f"PID ne {os.getpid()}",
+            ],
             capture_output=True,
+            stdin=subprocess.DEVNULL,
         )
     elif info.system == "Darwin":
-        subprocess.run(["pkill", "-f", "Blitz.app"], capture_output=True)
+        subprocess.run(
+            ["pkill", "-f", "Blitz.app"],
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+        )
     else:  # Linux
-        subprocess.run(["pkill", "-f", "blitz"], capture_output=True)
+        subprocess.run(
+            ["pkill", "-f", "blitz"],
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+        )
 
 
 def run_installer(installer: Path, info: PlatformInfo) -> None:

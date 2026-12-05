@@ -1,7 +1,7 @@
 """Configuration management for blitz-cli.
 
 Configuration can be supplied via a YAML/TOML file at
-``~/.config/blitz-cli/config.yaml`` (or ``config.toml``) or via environment
+``~/.config/blitz-unlock/config.yaml`` (or ``config.toml``) or via environment
 variables prefixed with ``BLITZ_CLI_``.
 """
 
@@ -31,9 +31,15 @@ from .logging import get_logger
 logger = get_logger()
 
 
-CONFIG_DIR = Path.home() / ".config" / "blitz-cli"
+CONFIG_DIR = Path.home() / ".config" / "blitz-unlock"
 CONFIG_YAML = CONFIG_DIR / "config.yaml"
 CONFIG_TOML = CONFIG_DIR / "config.toml"
+
+# Older builds wrote their config under blitz-cli/. Keep reading it if the
+# blitz-unlock file does not exist yet.
+LEGACY_CONFIG_DIR = Path.home() / ".config" / "blitz-cli"
+LEGACY_CONFIG_YAML = LEGACY_CONFIG_DIR / "config.yaml"
+LEGACY_CONFIG_TOML = LEGACY_CONFIG_DIR / "config.toml"
 
 ENV_PREFIX = "BLITZ_CLI_"
 
@@ -114,10 +120,13 @@ def load_config(config_path: Optional[Path] = None) -> BlitzCLIConfig:
     # 1. Explicit config file.
     path: Optional[Path] = config_path
     if path is None:
-        if CONFIG_YAML.exists():
-            path = CONFIG_YAML
-        elif CONFIG_TOML.exists():
-            path = CONFIG_TOML
+        candidates = (
+            CONFIG_YAML,
+            CONFIG_TOML,
+            LEGACY_CONFIG_YAML,
+            LEGACY_CONFIG_TOML,
+        )
+        path = next((c for c in candidates if c.exists()), None)
 
     if path is not None:
         if not path.exists():

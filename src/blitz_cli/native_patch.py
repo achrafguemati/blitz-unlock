@@ -1,0 +1,182 @@
+"""Native tamper-check patch for Blitz's ``blitz_core.node``.
+
+Blitz 3.0.35 ships a native module that verifies ``app.asar`` (and a few other
+files) against hashes baked into the binary.  Repacking the ASAR — even with
+zero source changes — makes that check fail and the app exits with code 3
+while writing ``E6 Error.`` to ``crash.log``.
+
+The verifier is one large LTO function.  At the point where the ``E6`` error
+is about to be raised, the compiler emitted::
+
+    84 db              test bl, bl
+    0f 84 <rel32>      je   <verification passed>
+
+``bl`` holds the "mismatch" flag.  Replacing ``test bl, bl`` with
+``xor ebx, ebx`` keeps the instruction length identical, sets ZF, and makes
+the branch always take the success path.  The rest of the app is untouched.
+
+The module is copied from ``resources/binaries`` into
+``%APPDATA%/Blitz/blitz-deps/<version>`` on launch, so existing cached copies
+are patched as well.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+from pathlib import Path
+from typing import List, Literal, Optional, Sequence
+
+from .exceptions import PatchError
+from .logging import get_logger
+
+logger = get_logger()
+
+CoreState = Literal["pristine", "patched", "unknown"]
+
+# 22-byte signature around the fatal E6 branch.  The first two bytes are the
+# instruction we replace.  The following bytes (conditional jump + the E6
+# message setup) make the anchor unique inside blitz_core.node.
+_PRISTINE_SIGNATURE = bytes.fromhex("84db0f84a2010000c644243006488d542430488d0d")
+_PATCHED_SIGNATURE = bytes.fromhex("31db0f84a2010000c644243006488d542430488d0d")
+
+
+def core_state(path: Path) -> CoreState:
+    """Return whether *path* contains the pristine or patched verifier."""
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        raise PatchError(
+            f"Cannot read native module: {path}",
+            detail=str(exc),
+        ) from exc
+
+    if data.count(_PATCHED_SIGNATURE) == 1 and data.count(_PRISTINE_SIGNATURE) == 0:
+        return "patched"
+    if data.count(_PRISTINE_SIGNATURE) == 1 and data.count(_PATCHED_SIGNATURE) == 0:
+        return "pristine"
+    return "unknown"
+
+
+def backup_path(path: Path) -> Path:
+    """Return the pristine-copy path kept next to the live native module."""
+    return path.with_name(path.name + ".orig")
+
+
+def ensure_pristine_core(path: Path) -> Optional[Path]:
+    """Ensure a pristine backup of the native module exists.
+
+    If the live module is already patched, restore it from the ``.orig`` copy
+    first so that backup snapshots are always taken from pristine bytes.
+
+    Returns:
+        Path to the pristine backup, or ``None`` if the live module is
+        patched/unknown and no usable pristine copy is available.
+    """
+    if not path.exists():
+        return None
+
+    backup = backup_path(path)
+    state = core_state(path)
+
+    if state == "pristine":
+        if not backup.exists() or core_state(backup) != "pristine":
+            shutil.copy2(path, backup)
+            logger.info("Saved pristine native backup: %s", backup.name)
+        return backup
+
+    if state == "patched":
+        if backup.exists() and core_state(backup) == "pristine":
+            shutil.copy2(backup, path)
+            logger.info("Restored native module from pristine backup")
+            return backup
+        return None
+
+    logger.warning("Unrecognized native module layout: %s", path)
+    return None
+
+
+def patch_core(path: Path) -> bool:
+    """Apply the verifier bypass to a single native module.
+
+    Returns:
+        ``True`` if the file was modified, ``False`` if it was already patched.
+
+    Raises:
+        PatchError: If the expected signature is missing or ambiguous.
+    """
+    state = core_state(path)
+    if state == "patched":
+        return False
+    if state != "pristine":
+        raise PatchError(
+            f"Unsupported native module layout: {path}",
+            detail=(
+                "This Blitz build does not match the known verifier signature. "
+                "The native tamper-check bypass cannot be applied safely."
+            ),
+        )
+
+    data = path.read_bytes()
+    patched = data.replace(_PRISTINE_SIGNATURE, _PATCHED_SIGNATURE, 1)
+    if patched == data:  # pragma: no cover - guarded by core_state
+        raise PatchError("Native patch produced no change", detail=str(path))
+
+    try:
+        path.write_bytes(patched)
+    except OSError as exc:
+        raise PatchError(
+            f"Cannot write patched native module: {path}",
+            detail=str(exc),
+        ) from exc
+
+    logger.info("Patched native tamper check: %s", path)
+    return True
+
+
+def cached_core_paths() -> List[Path]:
+    """Return copies of ``blitz_core.node`` cached under Blitz's data dir."""
+    appdata = os.environ.get("APPDATA")
+    if not appdata:
+        return []
+
+    deps_dir = Path(appdata) / "Blitz" / "blitz-deps"
+    if not deps_dir.exists():
+        return []
+
+    return sorted(deps_dir.glob("*/blitz_core.node"))
+
+
+def patch_cached_cores(paths: Sequence[Path]) -> int:
+    """Patch every cached native module that matches the known signature.
+
+    Cached modules that do not match are left alone: they may belong to a
+    different Blitz version.  Returns the number of files modified.
+    """
+    changed = 0
+    for path in paths:
+        try:
+            if patch_core(path):
+                changed += 1
+        except PatchError as exc:
+            logger.warning("Skipping cached native module %s: %s", path, exc)
+    return changed
+
+
+def sync_cached_cores(source: Path) -> int:
+    """Copy the pristine native module over every cached copy.
+
+    Used after rollback so the next launch does not keep using a patched
+    module from the dependency cache.
+    """
+    changed = 0
+    for path in cached_core_paths():
+        if path == source:
+            continue
+        try:
+            if core_state(path) != core_state(source):
+                shutil.copy2(source, path)
+                changed += 1
+        except (OSError, PatchError) as exc:
+            logger.warning("Could not refresh cached native module %s: %s", path, exc)
+    return changed

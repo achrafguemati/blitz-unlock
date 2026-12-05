@@ -11,6 +11,7 @@ import pytest
 from blitz_cli.asar import (
     derive_unpack_glob,
     parse_asar_header,
+    repack_asar,
     require_node_tools,
 )
 from blitz_cli.backup import BackupEntry, BackupManager, BackupManifest
@@ -178,6 +179,33 @@ def test_derive_unpack_glob():
     unpacked = {"native/blitz_core.node", "native/helper.node"}
     glob = derive_unpack_glob(all_files, unpacked)
     assert "native" in glob
+
+
+def test_repack_asar_passes_single_unpack_glob(monkeypatch, tmp_path):
+    """The CLI accepts one --unpack glob; brace patterns must stay intact."""
+    import blitz_cli.asar as asar_mod
+
+    commands = []
+
+    class _Result:
+        stderr = b""
+
+    def fake_run(cmd, **kwargs):
+        commands.append(cmd)
+        return _Result()
+
+    monkeypatch.setattr(asar_mod.subprocess, "run", fake_run)
+
+    glob = "{**/node_modules/a/prebuilds/**,**/node_modules/b/**}"
+    src = tmp_path / "src"
+    src.mkdir()
+    out = tmp_path / "app.asar"
+
+    repack_asar(src, out, glob, "node", "npm", "npx")
+
+    cmd = commands[-1]
+    assert cmd.count("--unpack") == 1
+    assert cmd[cmd.index("--unpack") + 1] == glob
 
 
 def test_require_node_tools_missing(monkeypatch):
@@ -428,6 +456,73 @@ def test_validate_js_syntax(tmp_path):
     rel, err = failures[0]
     assert rel == "bad.js"
     assert err
+
+
+# ── Native patch ─────────────────────────────────────────────────────────────
+
+
+def _write_fake_core(path: Path, patched: bool = False) -> None:
+    from blitz_cli.native_patch import _PATCHED_SIGNATURE, _PRISTINE_SIGNATURE
+
+    signature = _PATCHED_SIGNATURE if patched else _PRISTINE_SIGNATURE
+    path.write_bytes(b"\x00" * 64 + signature + b"\x00" * 64)
+
+
+def test_native_core_patch_is_idempotent_and_restorable(tmp_path):
+    from blitz_cli.native_patch import core_state, ensure_pristine_core, patch_core
+
+    core = tmp_path / "blitz_core.node"
+    _write_fake_core(core)
+
+    assert core_state(core) == "pristine"
+    backup = ensure_pristine_core(core)
+    assert backup == tmp_path / "blitz_core.node.orig"
+    assert backup is not None and backup.exists()
+    assert core_state(backup) == "pristine"
+
+    assert patch_core(core) is True
+    assert core_state(core) == "patched"
+    assert patch_core(core) is False
+
+    restored = ensure_pristine_core(core)
+    assert restored == backup
+    assert core_state(core) == "pristine"
+
+
+def test_native_core_rejects_unknown_layout(tmp_path):
+    from blitz_cli.native_patch import core_state, patch_core
+
+    core = tmp_path / "blitz_core.node"
+    core.write_bytes(b"\x00" * 128)
+
+    assert core_state(core) == "unknown"
+    with pytest.raises(PatchError):
+        patch_core(core)
+
+
+def test_native_core_patched_without_backup_is_not_restorable(tmp_path):
+    from blitz_cli.native_patch import ensure_pristine_core
+
+    core = tmp_path / "blitz_core.node"
+    _write_fake_core(core, patched=True)
+
+    assert ensure_pristine_core(core) is None
+
+
+def test_patch_cached_cores(monkeypatch, tmp_path):
+    from blitz_cli.native_patch import cached_core_paths, core_state, patch_cached_cores
+
+    cache = tmp_path / "Blitz" / "blitz-deps" / "3.0.35"
+    cache.mkdir(parents=True)
+    cached = cache / "blitz_core.node"
+    _write_fake_core(cached)
+
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    paths = cached_core_paths()
+    assert cached in paths
+
+    assert patch_cached_cores(paths) == 1
+    assert core_state(cached) == "patched"
 
 
 # ── Exceptions ────────────────────────────────────────────────────────────────

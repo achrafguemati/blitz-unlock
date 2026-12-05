@@ -40,6 +40,14 @@ from .installer import (
 )
 from .logging import get_logger, setup_logging
 from .macos_installer import install_macos_dmg, resign_macos_app
+from .native_patch import (
+    cached_core_paths,
+    core_state,
+    ensure_pristine_core,
+    patch_cached_cores,
+    patch_core,
+    sync_cached_cores,
+)
 from .patch_engine import apply_all_patches, load_patches
 from .platform import (
     BlitzPlatformPaths,
@@ -374,7 +382,7 @@ def run_patch_on_installed(
             )
 
     # Kill running Blitz processes so files can be replaced.
-    kill_blitz_processes(info)
+    kill_blitz_processes(info, paths.app_dir)
 
     # --- Establish pristine source ----------------------------------------
     pristine = _ensure_pristine(paths)
@@ -384,6 +392,19 @@ def run_patch_on_installed(
             "pristine app.asar.orig backup exists."
         )
         logger.error("Reinstall Blitz (or restore an original app.asar) and run again.")
+        return 1
+
+    # The native module verifies the ASAR. It must be patched before the
+    # repacked ASAR goes live, otherwise Blitz exits with code 3.
+    core_pristine = ensure_pristine_core(paths.blitz_core_node)
+    if core_pristine is None:
+        logger.error(
+            "Cannot prepare the native module at %s: no pristine %s backup "
+            "exists and the current file is not recognized.",
+            paths.blitz_core_node,
+            paths.blitz_core_node.name + ".orig",
+        )
+        logger.error("Reinstall Blitz and run again.")
         return 1
 
     # --- Backup BEFORE patching, from the pristine live ASAR --------------
@@ -442,6 +463,13 @@ def run_patch_on_installed(
                 )
                 return 1
 
+            # Let the native verifier accept the repacked ASAR. Patch the
+            # resources copy and any cached copy Blitz may load instead.
+            patch_core(paths.blitz_core_node)
+            cached_changed = patch_cached_cores(cached_core_paths())
+            if cached_changed:
+                logger.info("Patched %d cached native module(s)", cached_changed)
+
             repack_asar(
                 src_dir,
                 paths.asar,
@@ -451,10 +479,28 @@ def run_patch_on_installed(
                 npx_path,
                 preserve_unpacked=True,
             )
+
+            # Guard against a repack that drops the ASAR "unpacked" flags.
+            # Native modules would then be packed into the archive and
+            # Electron would try to load them from a temp directory without
+            # their dependent DLLs, crashing on startup.
+            _, repacked_unpacked = parse_asar_header(paths.asar)
+            if repacked_unpacked != unpacked:
+                missing = sorted(unpacked - repacked_unpacked)
+                raise BlitzCLIError(
+                    "Repacked ASAR lost unpacked-file flags",
+                    detail=(
+                        f"{len(missing)} native file(s) would be packed, e.g. "
+                        + ", ".join(missing[:3])
+                    ),
+                )
     except Exception:
         # Any unexpected failure: restore the pristine ASAR so Blitz keeps working.
         logger.error("Patching failed — restoring pristine app.asar.")
         shutil.copy2(pristine, paths.asar)
+        if core_pristine is not None and core_pristine.exists():
+            shutil.copy2(core_pristine, paths.blitz_core_node)
+            logger.error("Restored pristine %s.", paths.blitz_core_node.name)
         raise
 
     logger.info("Patching complete.")
@@ -516,6 +562,7 @@ def _validate_js_syntax(
                 [node_path, "--check", str(target)],
                 capture_output=True,
                 text=True,
+                stdin=subprocess.DEVNULL,
             )
         except OSError as exc:
             failures.append((rel, str(exc)))
@@ -572,11 +619,14 @@ def run_rollback(config: BlitzCLIConfig) -> int:
 
     # Kill Blitz before restoring files.
     print("Stopping Blitz processes...")
-    kill_blitz_processes(info)
+    kill_blitz_processes(info, paths.app_dir)
 
     # Restore files.
     print("Restoring original files from backup...")
     backup_mgr.rollback(snapshot_name=snapshot, target_dir=paths.app_dir, verify_first=False)
+    refreshed = sync_cached_cores(paths.blitz_core_node)
+    if refreshed:
+        print(f"Refreshed {refreshed} cached native module(s).")
     logger.info("Rollback complete. Relaunch Blitz to use the restored files.")
     print("Rollback complete. Relaunch Blitz to use the restored files.")
     return 0
@@ -598,6 +648,12 @@ def run_status(config: BlitzCLIConfig) -> int:
             print(f"Blitz version: {version or 'unknown'}")
         except Exception as exc:  # noqa: BLE001
             print(f"Blitz version: error reading ({exc})")
+
+    if paths.blitz_core_node.exists():
+        try:
+            print(f"Native tamper check: {core_state(paths.blitz_core_node)}")
+        except Exception as exc:  # noqa: BLE001
+            print(f"Native tamper check: error reading ({exc})")
 
     backup_dir = paths.app_dir.parent / ".blitz-cli-backups"
     if backup_dir.exists():
@@ -652,7 +708,7 @@ def run_verify(config: BlitzCLIConfig) -> int:
     # Blitz enforces a single-instance lock; a second launch exits immediately.
     # Stop any running instance so the test measures a real cold start.
     try:
-        kill_blitz_processes(info)
+        kill_blitz_processes(info, paths.app_dir)
         time.sleep(1)
     except Exception:  # noqa: BLE001
         pass
@@ -662,6 +718,7 @@ def run_verify(config: BlitzCLIConfig) -> int:
             [str(blitz_exe)],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL,
         )
     except Exception as exc:
         print(f"FAIL: Could not launch Blitz.exe: {exc}")

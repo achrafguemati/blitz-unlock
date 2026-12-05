@@ -168,6 +168,7 @@ def extract_asar(src: Path, dest: Path, node_path: str, npx_path: str) -> None:
             [npx_path, "--yes", "@electron/asar", "extract", str(src), str(dest)],
             check=True,
             capture_output=True,
+            stdin=subprocess.DEVNULL,
         )
     except subprocess.CalledProcessError as exc:
         raise ASARError(
@@ -210,19 +211,15 @@ def repack_asar(
         shutil.copytree(unpacked_dir, backup_dir)
 
     try:
-        # Build CLI unpack arguments from the glob string.
-        # derive_unpack_glob returns either a single glob like "**/foo/**"
-        # or a brace pattern like "{**/a/**,**/b/**}".
+        # ``asar pack`` accepts exactly one ``--unpack`` glob. Brace
+        # patterns like "{**/a/**,**/b/**}" are expanded by minimatch, so
+        # the whole expression must be passed as a single argument.
+        # Splitting it into multiple ``--unpack`` flags silently drops all
+        # but the last pattern, which packs native modules into the archive
+        # and makes Electron crash when it extracts them to a temp dir.
         unpack_args: list[str] = []
         if unpack_glob:
-            if unpack_glob.startswith("{") and unpack_glob.endswith("}"):
-                inner = unpack_glob[1:-1]
-                for pattern in inner.split(","):
-                    pattern = pattern.strip()
-                    if pattern:
-                        unpack_args.extend(["--unpack", pattern])
-            else:
-                unpack_args.extend(["--unpack", unpack_glob])
+            unpack_args = ["--unpack", unpack_glob]
 
         cmd = [
             npx_path,
@@ -233,7 +230,7 @@ def repack_asar(
             str(out),
         ] + unpack_args
 
-        subprocess.run(cmd, check=True, capture_output=True)
+        subprocess.run(cmd, check=True, capture_output=True, stdin=subprocess.DEVNULL)
     except subprocess.CalledProcessError as exc:
         raise ASARError(
             f"Failed to repack ASAR to {out}",
