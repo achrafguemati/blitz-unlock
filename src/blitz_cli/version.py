@@ -12,6 +12,7 @@ using its recorded offset and size.
 from __future__ import annotations
 
 import json
+import re
 import struct
 from dataclasses import dataclass
 from pathlib import Path
@@ -206,14 +207,37 @@ def read_blitz_version(asar_path: Path) -> Optional[BlitzVersion]:
         return None
 
     try:
-        data = json.loads(raw)
-    except json.JSONDecodeError as exc:
+        text = raw.decode("utf-8")
+        data = json.loads(text)
+        version_string = data.get("version")
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        # package.json may contain garbage before/after, or be truncated.
+        # Fall back to a regex scan for the "version" field.
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ASARError(
+                f"Malformed package.json inside ASAR: {asar_path}",
+                detail=str(exc),
+            ) from exc
+        m = re.search(r'"version"\s*:\s*"([^"]+)"', text)
+        if not m:
+            raise ASARError(
+                f"Malformed package.json inside ASAR: {asar_path}",
+                detail="No 'version' field found",
+            ) from None
+        version_string = m.group(1)
+
+    if not version_string:
+        return None
+
+    try:
+        return BlitzVersion.parse(str(version_string))
+    except VersionError as exc:
         raise ASARError(
-            f"Malformed package.json inside ASAR: {asar_path}",
+            f"Cannot parse Blitz version from ASAR: {asar_path}",
             detail=str(exc),
         ) from exc
-
-    version_string = data.get("version")
     if not version_string:
         return None
 
