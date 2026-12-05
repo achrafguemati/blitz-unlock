@@ -66,7 +66,26 @@ def resolve_platform_paths(info: PlatformInfo) -> BlitzPlatformPaths:
                 "LOCALAPPDATA environment variable is not set",
                 detail="Cannot determine Blitz install directory on Windows",
             )
-        app_dir = Path(local_app_data) / "Programs" / "Blitz"
+
+        # Common Blitz install locations on Windows
+        candidate_paths = [
+            Path(local_app_data) / "Programs" / "Blitz",
+            Path(local_app_data) / "Blitz",
+            Path("C:/Program Files/Blitz"),
+            Path("C:/Program Files (x86)/Blitz"),
+            Path("C:/Blitz"),
+        ]
+
+        app_dir: Path | None = None
+        for candidate in candidate_paths:
+            if candidate.exists() and (candidate / "resources" / "app.asar").exists():
+                app_dir = candidate
+                break
+
+        # If no candidate found, default to LOCALAPPDATA/Programs/Blitz
+        if app_dir is None:
+            app_dir = Path(local_app_data) / "Programs" / "Blitz"
+
         return BlitzPlatformPaths(
             app_dir=app_dir,
             asar=app_dir / "resources" / "app.asar",

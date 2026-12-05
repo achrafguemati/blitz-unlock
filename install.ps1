@@ -115,11 +115,16 @@ Write-Step "Checking Blitz installation"
 $blitzInstalled = $false
 $blitzVersion   = $null
 
-$asarPaths = @(
-    Join-Path $env:LOCALAPPDATA "Programs\Blitz\resources\app.asar"
+# Search for Blitz ASAR at common locations
+$asarCandidatePaths = @(
+    Join-Path $env:LOCALAPPDATA "Programs\Blitz\resources\app.asar",
+    Join-Path $env:LOCALAPPDATA "Blitz\resources\app.asar",
+    Join-Path $env:ProgramFiles "Blitz\resources\app.asar",
+    Join-Path $env:ProgramFiles(x86) "Blitz\resources\app.asar",
+    "C:\Blitz\resources\app.asar",
 )
 
-foreach ($asarPath in $asarPaths) {
+foreach ($asarPath in $asarCandidatePaths) {
     if (Test-Path $asarPath) {
         $blitzInstalled = $true
         $status = & blitz status 2>$null
@@ -131,8 +136,13 @@ foreach ($asarPath in $asarPaths) {
 }
 
 if (-not $blitzInstalled) {
-    Write-Warn "Blitz is not installed. Will download and install."
-    $needsInstall = $true
+    Write-Warn "Blitz is not installed."
+    Write-Ok "You can install Blitz manually from https://blitz.gg/download"
+    Write-Ok "Then re-run this installer to apply patches."
+    Write-Ok ""
+    Write-Ok "Supported Blitz versions for patching: 1.4.2, 1.4.3"
+    Write-Ok "Your installed version (if any) may not be compatible."
+    exit 0
 } elseif ($blitzVersion) {
     Write-Ok "Blitz already installed: version $blitzVersion"
     $needsInstall = $false
@@ -157,7 +167,10 @@ if (-not $versionSupported -and $blitzVersion) {
     Write-Fail "!!! WARNING !!!"
     Write-Fail "Your Blitz version ($blitzVersion) is NOT supported by this patcher."
     Write-Fail "Supported versions: $($supportedVersions -join ', ')"
-    Write-Fail "Patching an unsupported version may break Blitz and prevent it from launching."
+    Write-Fail "Patching an unsupported version WILL BREAK Blitz and prevent it from launching."
+    Write-Fail ""
+    Write-Fail "The patches were written for Blitz 1.4.x source code."
+    Write-Fail "Blitz 3.0.35 has completely different source code."
     Write-Fail ""
     $confirm = Read-Host "Do you want to patch anyway? (y/n)"
     if ($confirm -ne "y" -and $confirm -ne "Y") {
@@ -171,6 +184,22 @@ if (-not $versionSupported -and $blitzVersion) {
 # ── Install Blitz if needed ─────────────────────────────────────────────────────
 
 if ($needsInstall) {
+    Write-Fail ""
+    Write-Fail "!!! WARNING !!!"
+    Write-Fail "Blitz is not installed."
+    Write-Fail "If you install Blitz now, you will get Blitz 3.0.35 (latest)."
+    Write-Fail "This patcher ONLY supports Blitz 1.4.2 and 1.4.3."
+    Write-Fail "Patches will NOT work on Blitz 3.0.35."
+    Write-Fail ""
+    Write-Fail "To use blitz-unlock, you need Blitz version 1.4.2 or 1.4.3."
+    Write-Fail ""
+    $confirm = Read-Host "Do you want to install Blitz anyway? (y/n)"
+    if ($confirm -ne "y" -and $confirm -ne "Y") {
+        Write-Ok "Blitz install aborted."
+        Write-Ok "Install Blitz 1.4.2 or 1.4.3 manually, then re-run this installer."
+        exit 0
+    }
+
     Write-Step "Installing Blitz"
     $urlOut = & $PyCmd -c "
 import requests, re
