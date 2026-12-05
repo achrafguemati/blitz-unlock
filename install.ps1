@@ -85,12 +85,11 @@ if ($pyVer -match "Python (\d+)\.(\d+)") {
     $minor = $Matches[2]
     $profile = [System.Environment]::GetFolderPath("UserProfile")
     $local   = $env:LOCALAPPDATA
-    $candidates = @(
-        Join-Path $local "Python\Python$major$minor\Scripts",
-        Join-Path $local "Programs\Python\Python$major$minor\Scripts",
-        Join-Path $profile "AppData\Local\Python\pythoncore-$major.$minor-64\Scripts",
-        Join-Path $profile "AppData\Roaming\Python\Python$major\Scripts",
-    )
+    $c1 = $local + "\Python\Python" + $major + $minor + "\Scripts"
+    $c2 = $local + "\Programs\Python\Python" + $major + $minor + "\Scripts"
+    $c3 = $profile + "\AppData\Local\Python\pythoncore-" + $major + "." + $minor + "-64\Scripts"
+    $c4 = $profile + "\AppData\Roaming\Python\Python" + $major + "\Scripts"
+    $candidates = @($c1, $c2, $c3, $c4)
     foreach ($c in $candidates) {
         if (Test-Path $c) { $userScripts = $c; break }
     }
