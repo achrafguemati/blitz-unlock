@@ -2,6 +2,25 @@
 
 All notable changes to blitz-unlock are documented in this file.
 
+## [2.1.0] — 2026-12-05
+
+### Added
+- In-app patch-status badge (`update-badge` patch): a shield button in the Blitz
+  navigation bar plus a dismissible top banner.
+- Update states for "Blitz update ready", "Blitz update, patch pending",
+  "Patch update available", "Unsupported build" and "Unknown/offline".
+- Main-process version check against the public `patch-manifest.json` and
+  Blitz's `latest.yml` feed, cached for six hours; no account or machine data is
+  sent and Blitz auto-update remains disabled.
+- `patch-manifest.json` as the public source of supported Blitz versions and
+  patch versions.
+- Build script (`tools/build_update_badge.py`) that embeds the reviewed badge
+  sources into the JSON patch, with a `--check` mode enforced by tests.
+
+### Changed
+- Patch version bumped to 2.1.0; `blitz update` reports the real package
+  version instead of a hard-coded string.
+
 ## [2.0.0] — 2026-12-05
 
 ### Added

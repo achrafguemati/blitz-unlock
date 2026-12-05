@@ -1,0 +1,772 @@
+(function () {
+  "use strict";
+
+  try {
+    if (window.__blitzUnlockBadge) return;
+    window.__blitzUnlockBadge = true;
+
+    var REPO_RELEASE_URL =
+      "https://github.com/achrafguemati/blitz-unlock/releases/latest";
+    var DOWNLOAD_URL = "https://blitz.gg/download";
+    var BANNER_KEY = "$blitz:unlock:banner-dismissed";
+    var REPATCH_COMMAND = "blitz patch --force";
+
+    var TONES = {
+      ok: {
+        dot: "#3ddc84",
+        border: "rgba(61,220,132,.32)",
+        bg: "rgba(61,220,132,.10)",
+        color: "#b7f5d2",
+        title: "#d9ffe9",
+      },
+      warn: {
+        dot: "#ffb020",
+        border: "rgba(255,176,32,.45)",
+        bg: "rgba(255,176,32,.12)",
+        color: "#ffe2a8",
+        title: "#ffd27a",
+      },
+      bad: {
+        dot: "#ff5c5c",
+        border: "rgba(255,92,92,.45)",
+        bg: "rgba(255,92,92,.12)",
+        color: "#ffc2c2",
+        title: "#ff9c9c",
+      },
+      muted: {
+        dot: "#8b93a7",
+        border: "rgba(139,147,167,.32)",
+        bg: "rgba(139,147,167,.10)",
+        color: "#c7ccda",
+        title: "#dfe4ee",
+      },
+    };
+
+    var state = window.__blitzUnlockUpdate || null;
+    var ui = {
+      icon: null,
+      dot: null,
+      shield: null,
+      banner: null,
+      bannerDot: null,
+      bannerTitle: null,
+      bannerDetail: null,
+      bannerAction: null,
+      bannerClose: null,
+      panel: null,
+      panelBody: null,
+      lastFocus: null,
+    };
+
+    function normalize(version) {
+      return String(version == null ? "" : version)
+        .replace(/^v/i, "")
+        .trim();
+    }
+
+    function semver(version) {
+      var m = normalize(version).match(
+        /^(\d+)\.(\d+)\.(\d+)(?:[-+][0-9A-Za-z.-]+)?$/
+      );
+      if (!m) return null;
+      return [parseInt(m[1], 10), parseInt(m[2], 10), parseInt(m[3], 10)];
+    }
+
+    function cmp(a, b) {
+      var pa = semver(a) || [0, 0, 0];
+      var pb = semver(b) || [0, 0, 0];
+      for (var i = 0; i < 3; i++) {
+        if (pa[i] !== pb[i]) return pa[i] - pb[i];
+      }
+      return 0;
+    }
+
+    function safeUrl(value, fallback) {
+      try {
+        var url = new URL(String(value || ""));
+        if (
+          url.protocol === "https:" &&
+          (/(^|\.)github\.com$/i.test(url.hostname) ||
+            /(^|\.)blitz\.gg$/i.test(url.hostname))
+        ) {
+          return url.toString();
+        }
+      } catch (e) {}
+      return fallback;
+    }
+
+    function checkedLabel(iso) {
+      if (!iso) return "not checked yet";
+      var d = new Date(iso);
+      if (isNaN(d.getTime())) return "not checked yet";
+      try {
+        return d.toLocaleString([], {
+          month: "short",
+          day: "numeric",
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+      } catch (e) {
+        return d.toISOString();
+      }
+    }
+
+    function statusInfo() {
+      var s = state;
+      var pv = (s && s.patchVersion) || "";
+
+      if (!s || s.checking) {
+        return {
+          key: "checking",
+          tone: "muted",
+          label: "Checking patch status",
+          detail: "Looking for Blitz and patch updates...",
+          banner: false,
+        };
+      }
+
+      var installed = normalize(s.installed);
+      var latest = normalize(s.latestBlitz);
+      var supported = [];
+      var seen = {};
+      (Array.isArray(s.supportedVersions) ? s.supportedVersions : []).forEach(
+        function (v) {
+          var n = normalize(v);
+          if (semver(n) && !seen[n]) {
+            seen[n] = true;
+            supported.push(n);
+          }
+        }
+      );
+
+      if (!installed) {
+        return {
+          key: "unknown",
+          tone: "muted",
+          label: "Patch status unknown",
+          detail: "Blitz version could not be read.",
+          banner: false,
+        };
+      }
+
+      if (s.error === "offline" || !supported.length) {
+        return {
+          key: "unknown",
+          tone: "muted",
+          label: "Patch status unknown",
+          detail: supported.length
+            ? "The Blitz version feed is unreachable."
+            : "The patch manifest is unreachable.",
+          banner: false,
+        };
+      }
+
+      var installedOk = supported.indexOf(installed) >= 0;
+      if (!installedOk) {
+        return {
+          key: "unsupported:" + installed,
+          tone: "bad",
+          label: "Blitz " + installed + " not supported",
+          detail:
+            "This build is not in the supported list. Repatch may fail; wait for a patch release.",
+          banner: true,
+          hint:
+            "This Blitz build is not in the patch's supported list. Do not update further; wait for a blitz-unlock release that lists it.",
+        };
+      }
+
+      if (latest && cmp(latest, installed) > 0) {
+        var latestOk = supported.indexOf(latest) >= 0;
+        if (latestOk) {
+          return {
+            key: "blitz-ready:" + latest,
+            tone: "warn",
+            label: "Blitz " + latest + " available",
+            detail:
+              "Patch " + pv + " supports this build. Update Blitz, then repatch.",
+            banner: true,
+            hint:
+              "Blitz auto-update is disabled. Download and install Blitz " +
+              latest +
+              ", then run the repatch command below. This patch supports the new build.",
+          };
+        }
+        return {
+          key: "blitz-wait:" + latest,
+          tone: "bad",
+          label: "Blitz " + latest + " - patch pending",
+          detail:
+            "A newer Blitz build exists, but this patch has not been verified for it yet.",
+          banner: true,
+          butBannerTone: "bad",
+          hint:
+            "Blitz " +
+            latest +
+            " is newer than the patch supports. Stay on Blitz " +
+            installed +
+            " for now; a patch update will appear here when it is ready.",
+        };
+      }
+
+      var patchLatest = normalize(s.patchLatest);
+      if (patchLatest && cmp(patchLatest, pv) > 0) {
+        return {
+          key: "patch:" + patchLatest,
+          tone: "warn",
+          label: "Patch " + patchLatest + " available",
+          detail:
+            "A newer blitz-unlock release is available. Repatch to update.",
+          banner: true,
+          hint:
+            "blitz-unlock " +
+            patchLatest +
+            " is available (installed patch: " +
+            pv +
+            "). Run the repatch command below to apply it.",
+        };
+      }
+
+      return {
+        key: "ok",
+        tone: "ok",
+        label: "Patch up to date",
+        detail:
+          "Patch " + pv + " supports Blitz " + installed + ". You're up to date.",
+        banner: false,
+        hint:
+          "You're on the latest supported build. The indicator turns orange when a new Blitz build or patch release is available.",
+      };
+    }
+
+    function styleText(el, css) {
+      el.style.cssText = css;
+      return el;
+    }
+
+    function make(tag, css, text) {
+      var el = document.createElement(tag);
+      if (css) el.style.cssText = css;
+      if (text != null) el.textContent = text;
+      return el;
+    }
+
+    function injectStyles() {
+      if (document.getElementById("blitz-unlock-style")) return;
+      var style = document.createElement("style");
+      style.id = "blitz-unlock-style";
+      style.textContent = [
+        "#blitz-unlock-icon{-webkit-app-region:no-drag;transition:background .15s,border-color .15s,color .15s}",
+        "#blitz-unlock-icon:hover{background:rgba(255,255,255,.08) !important}",
+        "#blitz-unlock-icon:focus-visible{outline:2px solid #6f9dff;outline-offset:2px}",
+        "#blitz-unlock-banner{-webkit-app-region:no-drag;animation:blitz-unlock-slide .22s ease-out}",
+        "#blitz-unlock-banner .bu-action:hover{filter:brightness(1.12)}",
+        "#blitz-unlock-banner .bu-close:hover{background:#222936 !important;color:#dfe4ee !important}",
+        "#blitz-unlock-panel button:hover{filter:brightness(1.1)}",
+        "#blitz-unlock-panel button:focus-visible{outline:2px solid #6f9dff;outline-offset:2px}",
+        "@keyframes blitz-unlock-slide{from{transform:translateY(-6px);opacity:0}to{transform:none;opacity:1}}",
+        "@keyframes blitz-unlock-pulse{0%,100%{opacity:1}50%{opacity:.45}}",
+        ".bu-pulse{animation:blitz-unlock-pulse 1.4s ease-in-out infinite}",
+        "@media (max-width:1180px){.bu-banner-detail{display:none}}",
+      ].join("\n");
+      document.head.appendChild(style);
+    }
+
+    function topBarReady() {
+      return !!(
+        document.querySelector(".app-actions") ||
+        document.querySelector(".app-account-btn") ||
+        document.querySelector(".app-drag-bar")
+      );
+    }
+
+    function anchorMetrics() {
+      var nav = document.querySelector("header.game-nav");
+      if (nav) {
+        var r = nav.getBoundingClientRect();
+        if (r.width > 300 && r.height > 20) {
+          return { iconTop: Math.round(r.bottom - 35), bannerTop: Math.round(r.bottom) };
+        }
+      }
+      return { iconTop: 46, bannerTop: 81 };
+    }
+
+    function ensureUi() {
+      if (!document.body || !topBarReady()) {
+        if (ui.icon && ui.icon.parentElement) ui.icon.remove();
+        if (ui.banner && ui.banner.parentElement) ui.banner.remove();
+        return false;
+      }
+      injectStyles();
+
+      if (!ui.icon) {
+        var icon = make(
+          "button",
+          "position:fixed;z-index:2147483000;width:28px;height:28px;border-radius:999px;padding:0;display:flex;align-items:center;justify-content:center;cursor:pointer;border:1px solid;background:rgba(19,23,31,.92);box-shadow:0 2px 10px rgba(0,0,0,.35);"
+        );
+        icon.id = "blitz-unlock-icon";
+        icon.type = "button";
+        icon.setAttribute("aria-label", "Blitz patch status");
+        icon.addEventListener("click", function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          openPanel();
+        });
+
+        var shield = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        shield.setAttribute("width", "14");
+        shield.setAttribute("height", "14");
+        shield.setAttribute("viewBox", "0 0 24 24");
+        shield.setAttribute("fill", "none");
+        shield.setAttribute("stroke", "currentColor");
+        shield.setAttribute("stroke-width", "2.2");
+        shield.setAttribute("stroke-linecap", "round");
+        shield.setAttribute("stroke-linejoin", "round");
+        shield.innerHTML =
+          '<path d="M12 2l8 4v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6z"></path><path d="M9 12l2 2 4-4"></path>';
+        icon.appendChild(shield);
+
+        var dot = make(
+          "span",
+          "position:absolute;top:-1px;right:-1px;width:9px;height:9px;border-radius:50%;border:2px solid #0d1016;"
+        );
+        icon.appendChild(dot);
+
+        document.body.appendChild(icon);
+        ui.icon = icon;
+        ui.dot = dot;
+        ui.shield = shield;
+      }
+
+      if (!ui.banner) {
+        var banner = make(
+          "div",
+          "position:fixed;left:0;right:0;z-index:2147482999;display:flex;align-items:center;gap:10px;height:36px;padding:0 14px;background:#12161d;border-top:1px solid #232a36;border-bottom:1px solid #2c3442;box-shadow:0 8px 22px rgba(0,0,0,.28);font:500 12px/1 Inter,system-ui,sans-serif;color:#e8ebf2;"
+        );
+        banner.id = "blitz-unlock-banner";
+        banner.setAttribute("role", "status");
+
+        var bDot = make(
+          "span",
+          "width:8px;height:8px;border-radius:50%;flex:0 0 auto;"
+        );
+        var bTitle = make(
+          "span",
+          "font-weight:700;white-space:nowrap;letter-spacing:-.005em;"
+        );
+        var bDetail = make(
+          "span",
+          "color:#9aa3b5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;"
+        );
+        bDetail.className = "bu-banner-detail";
+        var spacer = make("span", "flex:1 1 auto;");
+        var bAction = make(
+          "button",
+          "height:24px;padding:0 10px;border-radius:6px;border:1px solid #2f6fed;background:#2f6fed;color:#fff;font:600 11px Inter,system-ui,sans-serif;cursor:pointer;flex:0 0 auto;"
+        );
+        bAction.className = "bu-action";
+        bAction.type = "button";
+        bAction.textContent = "Details";
+        bAction.setAttribute("aria-label", "Open Blitz patch status details");
+        bAction.addEventListener("click", openPanel);
+        var bClose = make(
+          "button",
+          "width:24px;height:24px;border-radius:6px;border:1px solid #2a303c;background:transparent;color:#8d96a8;font:400 15px/1 Inter,system-ui,sans-serif;cursor:pointer;flex:0 0 auto;padding:0;"
+        );
+        bClose.className = "bu-close";
+        bClose.type = "button";
+        bClose.setAttribute("aria-label", "Dismiss update banner");
+        bClose.textContent = "\u00d7";
+        bClose.addEventListener("click", function () {
+          try {
+            localStorage.setItem(BANNER_KEY, statusInfo().key);
+          } catch (e) {}
+          render();
+        });
+
+        banner.appendChild(bDot);
+        banner.appendChild(bTitle);
+        banner.appendChild(bDetail);
+        banner.appendChild(spacer);
+        banner.appendChild(bAction);
+        banner.appendChild(bClose);
+        document.body.appendChild(banner);
+
+        ui.banner = banner;
+        ui.bannerDot = bDot;
+        ui.bannerTitle = bTitle;
+        ui.bannerDetail = bDetail;
+        ui.bannerAction = bAction;
+        ui.bannerClose = bClose;
+      }
+
+      var metrics = anchorMetrics();
+      ui.icon.style.top = metrics.iconTop + "px";
+      ui.icon.style.right = "12px";
+      ui.banner.style.top = metrics.bannerTop + "px";
+      return true;
+    }
+
+    function render() {
+      if (!ensureUi()) return;
+      var info = statusInfo();
+      var tone = TONES[info.tone] || TONES.muted;
+
+      ui.icon.style.borderColor = tone.border;
+      ui.icon.style.color = tone.color;
+      ui.icon.style.background = "rgba(19,23,31,.92)";
+      ui.dot.style.background = tone.dot;
+      ui.dot.className = info.key === "checking" ? "bu-pulse" : "";
+      ui.icon.title = info.label + " - " + info.detail;
+      ui.icon.setAttribute(
+        "aria-label",
+        "Blitz patch status: " + info.label + ". " + info.detail
+      );
+
+      var dismissed = false;
+      try {
+        dismissed = localStorage.getItem(BANNER_KEY) === info.key;
+      } catch (e) {}
+
+      if (!info.banner || dismissed) {
+        ui.banner.style.display = "none";
+        return;
+      }
+
+      var bannerTone = TONES[info.butBannerTone || info.tone] || tone;
+      ui.banner.style.display = "flex";
+      ui.banner.style.borderTopColor = bannerTone.border;
+      ui.banner.style.borderBottomColor = bannerTone.border;
+      ui.bannerDot.style.background = bannerTone.dot;
+      ui.bannerTitle.style.color = bannerTone.title;
+      ui.bannerTitle.textContent = info.label;
+      ui.bannerDetail.textContent = info.detail;
+      if (ui.panel) renderPanel();
+    }
+
+    function copyText(text, button) {
+      var done = function () {
+        if (!button) return;
+        var old = button.textContent;
+        button.textContent = "Copied";
+        button.style.background = "#1f8a55";
+        button.style.borderColor = "#1f8a55";
+        setTimeout(function () {
+          button.textContent = old;
+          button.style.background = "#2f6fed";
+          button.style.borderColor = "#2f6fed";
+        }, 1400);
+      };
+
+      function fallback() {
+        try {
+          var ta = document.createElement("textarea");
+          ta.value = text;
+          ta.setAttribute("readonly", "");
+          ta.style.cssText = "position:fixed;left:-9999px;top:0;";
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          ta.remove();
+          done();
+        } catch (e) {}
+      }
+
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done).catch(fallback);
+      } else {
+        fallback();
+      }
+    }
+
+    function openExternal(value, fallback) {
+      var url = safeUrl(value, fallback);
+      try {
+        var opened = window.open(url, "_blank", "noopener");
+        if (!opened) location.href = url;
+      } catch (e) {
+        location.href = url;
+      }
+    }
+
+    function closePanel() {
+      if (!ui.panel) return;
+      ui.panel.remove();
+      ui.panel = null;
+      ui.panelBody = null;
+      document.removeEventListener("keydown", onPanelKey);
+      if (ui.lastFocus && ui.lastFocus.focus) {
+        try {
+          ui.lastFocus.focus();
+        } catch (e) {}
+      }
+      ui.lastFocus = null;
+    }
+
+    function onPanelKey(e) {
+      if (!ui.panel) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closePanel();
+        return;
+      }
+      if (e.key !== "Tab") return;
+      var nodes = ui.panel.querySelectorAll(
+        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+      );
+      if (!nodes.length) return;
+      var first = nodes[0];
+      var last = nodes[nodes.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+
+    function openPanel() {
+      closePanel();
+      var info = statusInfo();
+      var tone = TONES[info.tone] || TONES.muted;
+      ui.lastFocus = document.activeElement;
+
+      var overlay = make(
+        "div",
+        "position:fixed;inset:0;z-index:2147483647;background:rgba(4,6,10,.58);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;padding:24px;"
+      );
+      overlay.id = "blitz-unlock-panel";
+      overlay.addEventListener("click", function (e) {
+        if (e.target === overlay) closePanel();
+      });
+
+      var card = make(
+        "div",
+        "width:min(440px,100%);max-height:min(620px,90vh);border-radius:16px;border:1px solid #2a2f3a;background:#0f131a;box-shadow:0 26px 80px rgba(0,0,0,.6);color:#e8ebf2;font:400 13px/1.45 Inter,system-ui,sans-serif;overflow:auto;"
+      );
+      card.setAttribute("role", "dialog");
+      card.setAttribute("aria-modal", "true");
+      card.setAttribute("aria-label", "Blitz patch status");
+      card.addEventListener("click", function (e) {
+        e.stopPropagation();
+      });
+
+      var head = make(
+        "div",
+        "display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:18px 18px 10px;"
+      );
+      var titleWrap = make("div");
+      titleWrap.appendChild(
+        make(
+          "div",
+          "font-weight:700;font-size:15px;letter-spacing:-.01em;",
+          "Blitz patch status"
+        )
+      );
+      titleWrap.appendChild(
+        make(
+          "div",
+          "margin-top:3px;color:#8d96a8;font-size:12px;",
+          "Checked automatically - " + checkedLabel(state && state.checkedAt)
+        )
+      );
+      var close = make(
+        "button",
+        "border:0;background:transparent;color:#8d96a8;font-size:20px;line-height:1;cursor:pointer;padding:2px 4px;border-radius:6px;",
+        "\u00d7"
+      );
+      close.type = "button";
+      close.setAttribute("aria-label", "Close patch status");
+      close.addEventListener("click", closePanel);
+      head.appendChild(titleWrap);
+      head.appendChild(close);
+
+      var body = make("div", "padding:4px 18px 18px;");
+      ui.panelBody = body;
+
+      var statusRow = make(
+        "div",
+        "display:flex;align-items:flex-start;gap:9px;padding:10px 12px;border-radius:10px;border:1px solid " +
+          tone.border +
+          ";background:" +
+          tone.bg +
+          ";color:" +
+          tone.color +
+          ";font-weight:600;"
+      );
+      var statusDot = make(
+        "span",
+        "width:8px;height:8px;border-radius:50%;flex:0 0 auto;margin-top:4px;background:" +
+          tone.dot +
+          ";"
+      );
+      var statusText = make("span", null, info.detail);
+      statusRow.appendChild(statusDot);
+      statusRow.appendChild(statusText);
+      body.appendChild(statusRow);
+
+      var installed = normalize(state && state.installed) || "unknown";
+      var latest = normalize(state && state.latestBlitz) || "unknown";
+      var supported = Array.isArray(state && state.supportedVersions)
+        ? state.supportedVersions.map(normalize)
+        : [];
+      var latestSupported =
+        latest !== "unknown" && supported.indexOf(latest) >= 0
+          ? "Yes"
+          : supported.length
+            ? "Not yet"
+            : "Unknown";
+
+      var rows = [
+        ["Installed Blitz", installed],
+        ["Latest Blitz", latest],
+        ["Patch version", normalize(state && state.patchVersion) || "unknown"],
+        ["Supports latest Blitz", latestSupported],
+      ];
+      var table = make(
+        "div",
+        "margin-top:14px;border:1px solid #232833;border-radius:10px;overflow:hidden;"
+      );
+      rows.forEach(function (row, i) {
+        var line = make(
+          "div",
+          "display:flex;justify-content:space-between;gap:16px;padding:9px 12px;" +
+            (i ? "border-top:1px solid #1d222b;" : "")
+        );
+        line.appendChild(make("span", "color:#8d96a8;", row[0]));
+        line.appendChild(
+          make("span", "font-weight:600;color:#dfe4ee;", row[1])
+        );
+        table.appendChild(line);
+      });
+      body.appendChild(table);
+
+      body.appendChild(
+        make(
+          "div",
+          "margin-top:13px;color:#9aa3b5;font-size:12px;",
+          info.hint || info.detail
+        )
+      );
+
+      var command = make(
+        "div",
+        "margin-top:10px;padding:10px 12px;border-radius:8px;background:#0a0c10;border:1px solid #232833;font:600 12px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;color:#cfe3ff;overflow:auto;white-space:nowrap;",
+        REPATCH_COMMAND
+      );
+      body.appendChild(command);
+
+      var actions = make(
+        "div",
+        "display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;"
+      );
+      var copyBtn = make(
+        "button",
+        "flex:1 1 150px;height:34px;border-radius:8px;border:1px solid #2f6fed;background:#2f6fed;color:#fff;font:600 12px Inter,system-ui,sans-serif;cursor:pointer;",
+        "Copy repatch command"
+      );
+      copyBtn.type = "button";
+      copyBtn.addEventListener("click", function () {
+        copyText(REPATCH_COMMAND, copyBtn);
+      });
+      actions.appendChild(copyBtn);
+
+      if (info.key.indexOf("blitz-ready:") === 0) {
+        var downloadBtn = make(
+          "button",
+          "flex:1 1 120px;height:34px;border-radius:8px;border:1px solid #2a303c;background:#1a1f28;color:#dfe4ee;font:600 12px Inter,system-ui,sans-serif;cursor:pointer;",
+          "Download Blitz"
+        );
+        downloadBtn.type = "button";
+        downloadBtn.addEventListener("click", function () {
+          openExternal(state && state.downloadUrl, DOWNLOAD_URL);
+        });
+        actions.appendChild(downloadBtn);
+      }
+
+      var ghBtn = make(
+        "button",
+        "flex:1 1 100px;height:34px;border-radius:8px;border:1px solid #2a303c;background:#1a1f28;color:#dfe4ee;font:600 12px Inter,system-ui,sans-serif;cursor:pointer;",
+        "Releases"
+      );
+      ghBtn.type = "button";
+      ghBtn.addEventListener("click", function () {
+        openExternal(state && state.releaseUrl, REPO_RELEASE_URL);
+      });
+      actions.appendChild(ghBtn);
+      body.appendChild(actions);
+
+      body.appendChild(
+        make(
+          "div",
+          "margin-top:12px;color:#6f788a;font-size:11px;",
+          "The update check runs on launch and at most every 6 hours while Blitz is open. It sends no account, machine, or usage data."
+        )
+      );
+
+      card.appendChild(head);
+      card.appendChild(body);
+      overlay.appendChild(card);
+      document.body.appendChild(overlay);
+      ui.panel = overlay;
+      document.addEventListener("keydown", onPanelKey);
+      try {
+        close.focus();
+      } catch (e) {}
+    }
+
+    function renderPanel() {
+      if (!ui.panel || !ui.panelBody) return;
+      var scroll = ui.panelBody.parentElement
+        ? ui.panelBody.parentElement.scrollTop
+        : 0;
+      var wasOpen = !!ui.panel;
+      closePanel();
+      if (wasOpen) openPanel();
+      if (ui.panelBody && ui.panelBody.parentElement) {
+        ui.panelBody.parentElement.scrollTop = scroll;
+      }
+    }
+
+    function boot() {
+      ensureUi();
+      render();
+      var fast = 0;
+      var timer = setInterval(function () {
+        fast += 1;
+        ensureUi();
+        render();
+        if (fast > 20) {
+          clearInterval(timer);
+          setInterval(function () {
+            ensureUi();
+            render();
+          }, 5000);
+        }
+      }, 1000);
+
+      window.addEventListener("blitz-unlock:update", function (evt) {
+        state =
+          (evt && evt.detail) || window.__blitzUnlockUpdate || state || null;
+        if (ui.panel) renderPanel();
+        else render();
+      });
+
+      window.addEventListener("resize", function () {
+        if (ensureUi()) render();
+      });
+
+      window.__blitzUnlockBadgeState = function () {
+        return { state: state, status: statusInfo() };
+      };
+    }
+
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", boot, { once: true });
+    } else {
+      boot();
+    }
+  } catch (e) {
+    // The badge must never break the app.
+  }
+})();

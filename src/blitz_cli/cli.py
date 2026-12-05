@@ -21,6 +21,7 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
+from . import __version__
 from .asar import (
     derive_unpack_glob,
     extract_asar,
@@ -578,7 +579,7 @@ def run_self_update(config: BlitzCLIConfig) -> int:
         "Self-update is disabled in this release. "
         "Reinstall blitz-cli from the official source to update.",
     )
-    logger.info("Current version: 2.0.0")
+    logger.info("Current version: %s", __version__)
     return 0
 
 

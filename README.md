@@ -101,6 +101,7 @@ enabled_patches:
   - privacy-install-ping-off
   - privacy-machine-id-file
   - privacy-block-telemetry
+  - update-badge
 disabled_patches:
   - ad-block
 
@@ -136,6 +137,43 @@ Run `blitz status` to check your installed version. By default, unsupported
 versions produce a warning and patching continues; use `--strict-versions` to
 abort on unsupported builds, or `--force` if you know the patches apply.
 
+## Update indicator
+
+With the `update-badge` patch enabled, Blitz shows a small shield button at the
+right edge of the navigation bar and a one-line banner when action is needed.
+It never enables Blitz's auto-updater and never downloads or installs anything
+by itself.
+
+The indicator compares three values:
+
+- the running Blitz version (from the Electron app, not the page URL)
+- the latest Blitz version published in Blitz's public `latest.yml` feed
+- the versions listed as supported by the current [patch manifest](patch-manifest.json)
+
+| State | Indicator | Meaning |
+|-------|-----------|---------|
+| Up to date | green dot | The running Blitz build is supported and no newer build is published. |
+| Blitz update ready | orange banner | A newer Blitz build is out **and** the installed patch supports it. Update Blitz, then repatch. |
+| Blitz update, patch pending | red banner | A newer Blitz build exists, but this patch has not been verified against it yet. Stay on the current build. |
+| Patch update available | orange banner | A newer blitz-unlock release is published. Run `blitz patch --force` after updating the package. |
+| Unknown | grey dot | The manifest or feed could not be reached; the check retries automatically. |
+
+Click the shield (or **Details** in the banner) to see the installed and latest
+versions, whether the patch supports the latest build, and a copy button for the
+repatch command. Dismissing a banner only hides that event; a new version brings
+it back.
+
+The check runs on launch and at most once every six hours while Blitz is open.
+It sends no account, machine, or usage data: one GET for the public manifest and
+one GET for Blitz's public version feed (the same feed the official updater
+reads). Disable the patch in `config.yaml` if you prefer no update checks at
+all.
+
+When a new Blitz build is verified, add it to `supported_versions` in
+`patch-manifest.json`, set `latest_blitz_version`, and commit. Bump the package
+version only when the patch code itself changes. Once the manifest is updated,
+the badge reports "update ready" on older builds instead of "patch pending".
+
 ## Patches
 
 | Patch | Description |
@@ -152,6 +190,7 @@ abort on unsupported builds, or `--force` if you know the patches apply.
 | `privacy-install-ping-off` | Removes the first-install `APP_INSTALL` ping that sends the raw machine id to `science.v2.iesdev.com`. |
 | `privacy-machine-id-file` | Writes the random per-install id to `.machineId` instead of the real hardware id. |
 | `privacy-block-telemetry` | Blocks Blitz science analytics, Google Analytics/GTM and the geo-IP lookup at the Electron session layer. |
+| `update-badge` | Adds the top-bar patch-status indicator and the update banner. It compares the installed Blitz version with the public patch manifest and Blitz's `latest.yml` feed; it does not enable auto-update. |
 | `ad-block` | Blocks ad/tracking hosts at the Electron session level (disabled by default; conflicts with `privacy-block-telemetry`, enable only one). |
 
 Pro patches change the subscription status reported to the local Blitz client.
@@ -184,7 +223,9 @@ can guarantee undetectability.
 Updating Blitz is also intentionally disabled: a new build can change the
 source anchors and the native verifier layout. If that happens, the patcher
 skips the affected patch and rolls back rather than corrupting the app; run
-`blitz patch --force` only after confirming the new version is supported.
+`blitz patch --force` only after confirming the new version is supported. The
+[update indicator](#update-indicator) tells you when a new build is supported so
+you can update on your own schedule.
 
 ## Backup and rollback
 
@@ -232,6 +273,9 @@ source .venv/bin/activate   # Windows: .venv\Scripts\activate
 
 # Install in editable mode with dev dependencies
 pip install -e ".[dev]"
+
+# Regenerate the embedded update-badge patch after editing tools/update_badge_*.js
+python tools/build_update_badge.py
 
 # Run lint and tests
 ruff check src tests
