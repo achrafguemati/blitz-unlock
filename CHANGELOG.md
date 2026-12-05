@@ -56,8 +56,9 @@ All notable changes to blitz-unlock are documented in this file.
 ### Fixed
 - Update manifests that are oversized, non-UTF-8, or point at an untrusted
   host fail closed with a clear error instead of being partially used.
-- Installer filenames from the update feed cannot escape the temporary
-  download directory.
+- Installer filenames from the update feed are validated with a
+  platform-independent allowlist, so path separators, alternate data streams,
+  and shell metacharacters cannot escape the temporary download directory.
 - A truncated repack, malformed ASAR entry, or failed unpacked-tree swap can
   no longer leave a live archive that Electron cannot start.
 - Snapshot manifests with malformed entries or unsafe paths are rejected, and
@@ -70,7 +71,7 @@ All notable changes to blitz-unlock are documented in this file.
   atomic repacking, dry-run side effects, pristine-backup gating, manifest
   path handling, rollback safety, launch verification, and SemVer semantics.
 - Release checks now include the badge generator check and the expanded test
-  suite (102 tests).
+  suite (108 tests).
 
 ## [2.3.1] — 2026-12-05
 

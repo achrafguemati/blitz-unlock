@@ -151,13 +151,25 @@ def test_download_installer_requires_digest_when_verification_enabled():
         download_installer(info, BlitzCLIConfig())
 
 
-def test_download_installer_rejects_unsafe_filename():
+@pytest.mark.parametrize(
+    "filename",
+    [
+        "..\\evil.exe",
+        "../evil.exe",
+        "C:\\Windows\\evil.exe",
+        "/tmp/evil.exe",
+        ".",
+        "..",
+        "evil.exe:stream",
+    ],
+)
+def test_download_installer_rejects_unsafe_filename(filename):
     info = UpdateInfo(
         version=None,
         url="https://blitz-main.blitz.gg/Blitz.exe",
         sha512=None,
         size=None,
-        filename="..\\evil.exe",
+        filename=filename,
     )
 
     with pytest.raises(VerificationError, match="unsafe installer filename"):
