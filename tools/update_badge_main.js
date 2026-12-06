@@ -12,8 +12,11 @@
     const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
     const RETRY_INTERVAL_MS = 15 * 60 * 1000;
     const RENDERER_SOURCE = __RENDERER_JSON__;
-    const INSTALLER_NAME =
-      process.platform === "win32" ? "install.bat" : "install.sh";
+    // The product is distributed for Windows only. The badge still reports
+    // status on other platforms, but it never downloads or runs an installer
+    // there.
+    const INSTALLER_NAME = "install.bat";
+    const AUTO_UPDATE_SUPPORTED = process.platform === "win32";
     // Download the installer for the exact patch version advertised by the
     // manifest. A tag that is not published yet fails closed instead of
     // silently installing an older build.
@@ -192,58 +195,22 @@
       });
 
     const openInstaller = (scriptPath) => {
-      const fs = require("fs");
       const path = require("path");
 
-      if (process.platform === "win32") {
-        // A detached console app gets its own visible window on Windows.
-        // Run the fixed filename from its own directory so cmd.exe never has
-        // to parse an arbitrary temp path.
-        return spawnDetached(
-          "cmd.exe",
-          ["/d", "/k", path.basename(scriptPath)],
-          { cwd: path.dirname(scriptPath) }
+      if (process.platform !== "win32") {
+        return Promise.reject(
+          new Error("automatic updates are available on Windows only")
         );
       }
 
-      if (process.platform === "darwin") {
-        return spawnDetached("open", ["-a", "Terminal", scriptPath]);
-      }
-
-      const names = [
-        "x-terminal-emulator",
-        "gnome-terminal",
-        "konsole",
-        "xfce4-terminal",
-        "xterm",
-      ];
-      const dirs = String(process.env.PATH || "")
-        .split(path.delimiter)
-        .filter(Boolean);
-      let terminal = "";
-      for (const dir of dirs) {
-        for (const name of names) {
-          const candidate = path.join(dir, name);
-          try {
-            if (fs.statSync(candidate).isFile()) {
-              terminal = candidate;
-              break;
-            }
-          } catch (e) {}
-        }
-        if (terminal) break;
-      }
-      if (!terminal) {
-        return Promise.reject(new Error("no terminal emulator found"));
-      }
-      const base = path.basename(terminal);
-      const args =
-        base === "gnome-terminal"
-          ? ["--", "bash", scriptPath]
-          : base === "xfce4-terminal"
-            ? ["-x", "bash", scriptPath]
-            : ["-e", "bash", scriptPath];
-      return spawnDetached(terminal, args);
+      // A detached console app gets its own visible window on Windows.
+      // Run the fixed filename from its own directory so cmd.exe never has
+      // to parse an arbitrary temp path.
+      return spawnDetached(
+        "cmd.exe",
+        ["/d", "/k", path.basename(scriptPath)],
+        { cwd: path.dirname(scriptPath) }
+      );
     };
 
     const cache = { payload: null, lastCheck: 0 };
@@ -252,6 +219,13 @@
 
     const startInstaller = () => {
       if (installerInFlight || installerStarted) return;
+      if (!AUTO_UPDATE_SUPPORTED) {
+        sendActionResult(
+          false,
+          "Automatic updates are available on Windows only. Open Release notes to install manually."
+        );
+        return;
+      }
       const releaseVersion =
         cache.payload && cleanVersion(cache.payload.patchLatest);
       if (!releaseVersion) {
@@ -334,6 +308,7 @@
       checkedAt: "",
       checking: true,
       installing: installerStarted,
+      autoUpdate: AUTO_UPDATE_SUPPORTED,
       error: null,
     });
 
@@ -424,6 +399,7 @@
             ),
             checkedAt: new Date().toISOString(),
             checking: false,
+            autoUpdate: AUTO_UPDATE_SUPPORTED,
             error,
           };
 

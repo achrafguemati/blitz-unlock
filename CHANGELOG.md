@@ -2,6 +2,30 @@
 
 All notable changes to blitz-unlock are documented in this file.
 
+## [2.6.0] — 2026-12-06
+
+### Changed
+- blitz-unlock is now distributed and supported on Windows only. The macOS and
+  Linux code paths remain in the package as unadvertised best-effort
+  development code, but releases publish only `install.bat`; `install.sh` was
+  removed.
+- The PowerShell bootstrap now downloads `SHA256SUMS.txt`, verifies
+  `install.bat`, and fails closed. The batch installer no longer falls back to
+  an unverified `main` source zip when the release or its checksums are
+  unavailable.
+- README corrected: `blitz update` only checks GitHub, the unsupported
+  `update_channel` setting was removed, and platform support is documented as
+  Windows 10/11 x64.
+
+### Fixed
+- The retained macOS code now looks for native modules under
+  `Contents/Resources/binaries`, matching the official Blitz bundle, and passes
+  `codesign --deep` before `--sign` so ad-hoc signing is valid.
+- The installer `User-Agent` now follows the package version instead of a
+  hardcoded `2.4`.
+- The package version has one source of truth in `_version.py`, and the badge
+  build script reads it from there.
+
 ## [2.5.0] — 2026-12-06
 
 ### Added

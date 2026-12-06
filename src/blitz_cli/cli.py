@@ -434,8 +434,13 @@ def _snapshot_before_update(
             snapshot_name="pre-update",
             base_dir=paths.app_dir,
         )
+    except BackupError:
+        raise
     except Exception as exc:  # noqa: BLE001
-        logger.warning("Could not create a pre-update backup: %s", exc)
+        raise BackupError(
+            "Could not create the pre-update backup; aborting before changing Blitz.",
+            detail=str(exc),
+        ) from exc
 
 
 def _restore_pre_update_snapshot(

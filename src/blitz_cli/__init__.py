@@ -9,10 +9,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from ._version import __version__
 from .exceptions import BlitzCLIError
 from .version import BlitzVersion
 
-__version__ = "2.5.0"
 __all__ = ["main", "BlitzCLIError", "BlitzVersion", "__version__"]
 
 

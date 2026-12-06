@@ -5,7 +5,6 @@ include SECURITY.md
 include requirements.txt
 include requirements-dev.txt
 include pyproject.toml
-include install.sh
 include install.ps1
 include install.bat
 include blitz.py

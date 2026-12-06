@@ -204,25 +204,58 @@ def sync_cached_cores(source: Path) -> int:
     Used after rollback so the next launch does not keep using a patched
     module from the dependency cache.  Waits briefly for dying Blitz
     processes to release their handles.
+
+    Cached modules with an unrecognized layout are left untouched: they may
+    belong to a different Blitz build, and overwriting them could break that
+    build's verifier.
     """
+    try:
+        source_state = core_state(source)
+        source_digest = sha256_file(source)
+    except (PatchError, OSError) as exc:
+        logger.warning("Cannot refresh cached native modules: %s", exc)
+        return 0
+    if source_state != "pristine":
+        logger.warning(
+            "Cannot refresh cached native modules from a %s source: %s",
+            source_state,
+            source,
+        )
+        return 0
+
     changed = 0
     for path in cached_core_paths():
         if path == source:
             continue
+        try:
+            state = core_state(path)
+        except PatchError as exc:
+            logger.warning("Skipping cached native module %s: %s", path, exc)
+            continue
+        if state == "unknown":
+            logger.warning(
+                "Skipping unrecognized cached native module (possibly another Blitz build): %s",
+                path,
+            )
+            continue
+        if state == "pristine":
+            try:
+                if sha256_file(path) == source_digest:
+                    continue
+            except OSError as exc:
+                logger.warning("Could not compare cached native module %s: %s", path, exc)
+                continue
+
         last_exc: Optional[BaseException] = None
         for _ in range(10):
             try:
-                if core_state(path) != core_state(source):
-                    shutil.copy2(source, path)
-                    changed += 1
+                shutil.copy2(source, path)
+                changed += 1
                 last_exc = None
                 break
             except OSError as exc:
                 last_exc = exc
                 time.sleep(0.5)
-            except PatchError as exc:
-                last_exc = exc
-                break
         if last_exc is not None:
             logger.warning("Could not refresh cached native module %s: %s", path, last_exc)
     return changed

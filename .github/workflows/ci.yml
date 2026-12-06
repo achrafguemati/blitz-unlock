@@ -57,11 +57,5 @@ jobs:
       - name: Check the generated update badge
         run: python tools/build_update_badge.py --check
 
-      - name: Check the shell installer
-        run: |
-          bash -n install.sh
-          shellcheck install.sh
-        if: runner.os == 'Linux'
-
       - name: Run tests
         run: pytest -q

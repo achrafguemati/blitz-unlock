@@ -25,7 +25,7 @@ TOOLS = ROOT / "tools"
 PATCH_PATH = ROOT / "src" / "blitz_cli" / "patches" / "update-badge.json"
 RENDERER_PATH = TOOLS / "update_badge_renderer.js"
 MAIN_PATH = TOOLS / "update_badge_main.js"
-INIT_PATH = ROOT / "src" / "blitz_cli" / "__init__.py"
+VERSION_PATH = ROOT / "src" / "blitz_cli" / "_version.py"
 
 FIND = "  browserView.webContents.loadURL(url);"
 
@@ -47,10 +47,10 @@ def _sha256(path: Path) -> str:
 
 
 def package_version() -> str:
-    text = INIT_PATH.read_text(encoding="utf-8")
+    text = VERSION_PATH.read_text(encoding="utf-8")
     match = re.search(r'^__version__\s*=\s*"([^"]+)"', text, re.MULTILINE)
     if not match:
-        raise SystemExit(f"Could not find __version__ in {INIT_PATH}")
+        raise SystemExit(f"Could not find __version__ in {VERSION_PATH}")
     return match.group(1)
 
 

@@ -4,11 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "blitz-unlock"
-version = "2.5.0"
+version = "2.6.0"
 description = "Customization and privacy tool for the Blitz desktop client — local feature, UI, and telemetry patches with verified updates and automatic rollback."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
+classifiers = [
+    "Operating System :: Microsoft :: Windows",
+]
 authors = [
     { name = "Achraf Guemati", email = "achrafguemati557@gmail.com" },
 ]

@@ -23,6 +23,7 @@ from urllib.parse import unquote, urljoin, urlparse
 import requests
 import yaml
 
+from ._version import __version__
 from .config import BlitzCLIConfig
 from .exceptions import VerificationError, VersionError
 from .hashes import VerifiedDownload
@@ -47,7 +48,7 @@ _MAX_MANIFEST_BYTES = 1024 * 1024
 # directory on every OS and rejects path separators, NTFS alternate data
 # streams, and shell metacharacters.
 _SAFE_INSTALLER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._()+-]*")
-_USER_AGENT = "blitz-unlock/2.4 (+https://github.com/achrafguemati/blitz-unlock)"
+_USER_AGENT = f"blitz-unlock/{__version__} (+https://github.com/achrafguemati/blitz-unlock)"
 
 
 @dataclass(frozen=True)

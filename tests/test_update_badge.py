@@ -177,6 +177,34 @@ def test_update_badge_action_is_isolated_and_requires_a_real_click():
     assert "browserView.webContents.executeJavaScript(" not in main
 
 
+def test_update_badge_auto_updates_are_windows_only():
+    renderer = RENDERER_SOURCE.read_text(encoding="utf-8")
+    main = MAIN_SOURCE.read_text(encoding="utf-8")
+
+    assert 'const INSTALLER_NAME = "install.bat";' in main
+    assert "install.sh" not in main
+    assert 'AUTO_UPDATE_SUPPORTED = process.platform === "win32"' in main
+    assert "Automatic updates are available on Windows only" in main
+    assert "autoUpdate: AUTO_UPDATE_SUPPORTED" in main
+
+    # Other platforms still get accurate status, but no action button.
+    assert "s.autoUpdate === false" in renderer
+    assert "automatic updates are available on Windows only" in renderer
+
+
+def test_update_badge_panel_preserves_keyboard_focus_on_rerender():
+    renderer = RENDERER_SOURCE.read_text(encoding="utf-8")
+
+    # Re-rendering every few seconds must not steal focus from the control the
+    # user is using (or from the page when the dialog is not focused).
+    assert 'setAttribute("data-bu-focus", "close")' in renderer
+    assert 'setAttribute("data-bu-focus", "check")' in renderer
+    assert 'setAttribute("data-bu-focus", "update")' in renderer
+    assert 'setAttribute("data-bu-focus", "release")' in renderer
+    assert "hadFocus" in renderer
+    assert "openPanel(false)" in renderer
+
+
 def test_update_badge_sources_are_valid_javascript():
     node = shutil.which("node")
     if not node:

@@ -140,7 +140,10 @@ def _pick_app_dir(candidates: list[Path], has_asar: bool = True) -> Path:
 def _paths_for(app_dir: Path, system: str) -> BlitzPlatformPaths:
     if system == "Darwin":
         resources = app_dir / "Contents" / "Resources"
-        binaries = app_dir / "Contents" / "Frameworks"
+        # Verified against the official Blitz 3.0.35 universal build: the
+        # native verifier ships at Contents/Resources/binaries/blitz_core.node.
+        # Contents/Frameworks only holds Electron helpers, not Blitz modules.
+        binaries = resources / "binaries"
         installer_ext = ".dmg"
     else:
         resources = app_dir / "resources"
@@ -341,9 +344,10 @@ def codesign_apply(path: Path, deep: bool = False) -> None:
     """Apply an ad-hoc code signature to a macOS path (best effort)."""
     if platform.system() != "Darwin":
         return
-    cmd = ["codesign", "--force", "--sign", "-", str(path)]
+    cmd = ["codesign", "--force"]
     if deep:
-        cmd.insert(3, "--deep")
+        cmd.append("--deep")
+    cmd.extend(["--sign", "-", str(path)])
     subprocess.run(cmd, check=True, capture_output=True)
 
 

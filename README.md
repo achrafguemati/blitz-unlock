@@ -1,6 +1,7 @@
 # blitz-unlock
 
-Professional customization and feature unlock tool for the Blitz desktop client.
+Professional customization and feature unlock tool for the Blitz desktop client
+on Windows.
 
 `blitz-unlock` applies UI customization and feature-unlock patches to the
 [Blitz](https://blitz.gg) desktop application (Electron). It reports the account
@@ -39,55 +40,18 @@ to the Blitz client files on your own machine and are fully reversible with
 
 ## Install
 
-### From source (this repository)
-
-```bash
-# Clone
-git clone https://github.com/achrafguemati/blitz-unlock.git
-cd blitz-unlock
-
-# Install as a Python package
-pip install .
-
-# Run
-blitz
-```
-
-### One-line install
-
-**macOS / Linux**
-
-```bash
-# Review first, then run (recommended)
-curl -fsSL https://raw.githubusercontent.com/achrafguemati/blitz-unlock/main/install.sh -o install.sh
-less install.sh
-bash install.sh
-```
-
-Or run the one-liner directly:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/achrafguemati/blitz-unlock/main/install.sh | bash
-```
-
-The script installs Python and Node.js with the system package manager when
-they are missing (Homebrew is used only if it is already installed), installs
-the latest release wheel after checking it against `SHA256SUMS.txt` (falling
-back to the `main` branch source), and then runs the safe update. It does not
-pipe third-party installer scripts into a shell.
-
-**Windows (one-click)**
+### Windows (one-click)
 
 1. Download [install.bat](https://github.com/achrafguemati/blitz-unlock/releases/latest/download/install.bat).
 2. Double-click it. If Windows SmartScreen warns about the downloaded file,
    choose **More info** -> **Run anyway** to continue.
 
 The batch file installs Python 3.12 and Node.js LTS with `winget` when they are
-missing, installs the latest release (falling back to the `main` source zip),
-verifies the release bundle against `SHA256SUMS.txt`, writes the recommended
-patch configuration, updates Blitz, applies the patches, and verifies that
-Blitz starts. If patching breaks Blitz, it rolls back to the pristine files
-automatically.
+missing, downloads the latest release bundle, and verifies it against the
+published `SHA256SUMS.txt`. It refuses to install when the checksums are
+missing or do not match. It then writes the recommended patch configuration,
+updates Blitz, applies the patches, and verifies that Blitz starts. If patching
+breaks Blitz, it rolls back to the pristine files automatically.
 
 It can also be run from a terminal:
 
@@ -100,19 +64,31 @@ install.bat --yes
 The batch invokes the CLI as `python -m blitz_cli`, so the `blitz` command does
 not need to be on `PATH`.
 
-**Windows (PowerShell one-liner)**
+### Windows (PowerShell one-liner)
 
 ```powershell
 iwr -useb https://raw.githubusercontent.com/achrafguemati/blitz-unlock/main/install.ps1 | iex
 ```
 
-The PowerShell script is only a bootstrap; it downloads `install.bat` and runs
-the same flow.
+The PowerShell script is only a bootstrap. It downloads `install.bat` and
+`SHA256SUMS.txt` from the latest release, verifies the batch file's SHA-256
+digest, and runs it only when they match. It never falls back to an unverified
+copy. The batch installer also installs Python and Node.js when they are
+missing.
 
-Both installers prefer the latest release wheel, verify it against the
-published `SHA256SUMS.txt`, and fall back to installing from the current `main`
-branch when the release bundle is unavailable. The Windows batch installer also
-installs Python and Node.js when they are missing.
+### From source (developers)
+
+```bash
+# Clone
+git clone https://github.com/achrafguemati/blitz-unlock.git
+cd blitz-unlock
+
+# Install as a Python package
+pip install .
+
+# Run
+blitz
+```
 
 ## Usage
 
@@ -129,9 +105,13 @@ blitz verify                 launch Blitz and confirm it stays running
 blitz rollback               roll back to the last backup snapshot
 blitz patches                list patches and their enabled state
 blitz config                 show the active configuration
-blitz update                 update blitz-unlock itself (reinstall from source)
+blitz update                 check GitHub for a newer blitz-unlock release (check only)
 blitz --version              show the installed blitz-unlock version
 ```
+
+`blitz update` never installs anything. To upgrade blitz-unlock, rerun the
+Windows installer (or reinstall the wheel) and then run `blitz patch`.
+
 
 Options:
 
@@ -185,7 +165,6 @@ force: false
 
 # Update control
 verify_downloads: true
-update_channel: stable
 ```
 
 Environment variables prefixed with `BLITZ_CLI_` override config file values,
@@ -204,11 +183,11 @@ offline test.
 
 ## Supported platforms
 
-| Platform | Installer | Notes |
-|----------|-----------|-------|
-| Windows  | `.exe`    | x64 |
-| macOS    | `.dmg`    | Intel & Apple Silicon |
-| Linux    | `.deb`    | x64 |
+blitz-unlock is distributed and supported on **Windows 10/11 x64** only.
+
+Blitz does not publish a Linux client. macOS and Linux code paths remain in the
+package as unadvertised, best-effort development code; they are not covered by
+the installers, release assets, or support.
 
 ## Supported Blitz versions
 
@@ -258,8 +237,8 @@ hides that event; a new version brings it back.
 
 **What Update now does**
 
-1. Downloads `install.bat` (Windows) or `install.sh` (macOS/Linux) for the
-   exact release advertised by the patch manifest.
+1. Downloads `install.bat` for the exact release advertised by the patch
+   manifest.
 2. Verifies the installer against that release's `SHA256SUMS.txt`. If the
    release is unavailable or the checksum does not match, nothing runs.
 3. Opens a terminal window and runs the official installer. It updates
@@ -374,8 +353,7 @@ blitz rollback
 ```
 
 This verifies the snapshot integrity, restores the backed-up files, refreshes
-cached native modules, re-signs the macOS bundle, and restores Blitz to its
-pre-patch state.
+cached native modules, and restores Blitz to its pre-patch state.
 
 If a patched build fails its automatic launch check, the CLI performs this
 rollback itself and then launches Blitz again to confirm the unpatched install
@@ -400,7 +378,7 @@ blitz rollback --list
 
   ```bash
   sha256sum -c SHA256SUMS.txt
-  gh attestation verify blitz_unlock-2.5.0-py3-none-any.whl \
+  gh attestation verify blitz_unlock-2.6.0-py3-none-any.whl \
     --repo achrafguemati/blitz-unlock
   ```
 - Patch files are JSON schema-validated. Absolute paths and `..` traversal are
@@ -408,16 +386,17 @@ blitz rollback --list
   ASAR tree.
 - Repacked archives are checked for header, entry, and offset integrity before
   the live file is replaced. Backups are checksummed and restored atomically.
-- macOS code signatures are re-applied (ad-hoc) after ASAR repacking or restore.
 - The CLI itself sends no account, machine, or usage data. Its only network
   requests are the Blitz update feed, GitHub release checks, and the public
   patch manifest used by the optional badge.
 
-The one-line installers are convenience bootstraps. If you want to review every
-step, clone the repository and run `pip install .` as shown above. Both
-installers prefer the release wheel over HTTPS and verify it against the
-release's `SHA256SUMS.txt`; when the release bundle is unavailable they install
-from the current `main` branch. Neither executes a third-party installer script
+The Windows installers are convenience bootstraps. If you want to review every
+step, clone the repository and run `pip install .` as shown above. The batch
+installer downloads the release wheel bundle over HTTPS and verifies it against
+the release's `SHA256SUMS.txt`; the PowerShell bootstrap verifies `install.bat`
+against the same checksum file before running it. If the release or checksums
+are unavailable, both stop with manual-download instructions instead of
+installing unverified source. Neither executes a third-party installer script
 with shell privileges.
 
 ## Troubleshooting
@@ -439,7 +418,7 @@ blitz status --json          # same data for scripts and support tickets
   Blitz build unpatched. Use `--force` only after checking the patch anchors
   yourself.
 - **Blitz not found** — set `BLITZ_CLI_BLITZ_DIR` to the folder containing
-  `Blitz.exe` (Windows) or `Blitz.app` (macOS), then rerun `blitz doctor`.
+  `Blitz.exe`, then rerun `blitz doctor`.
 - **`npx` or Node.js missing** — install Node.js 18 or newer. The repack step
   uses `@electron/asar` through `npx`.
 - **A patch update is available** — run `blitz patch` after updating the
@@ -466,8 +445,6 @@ ruff check src tests tools
 black --check src tests tools
 mypy src
 pytest -v
-bash -n install.sh          # macOS/Linux installer syntax
-shellcheck install.sh       # when installed
 
 # Build the package
 python -m build

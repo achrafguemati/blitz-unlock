@@ -1,4 +1,4 @@
-"""Contract tests for the installer scripts.
+"""Contract tests for the Windows installer scripts.
 
 These files are shipped outside the Python package, so a normal import test
 cannot catch a broken asset name, a missing checksum step, or a line-ending
@@ -11,7 +11,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 INSTALL_BAT = REPO_ROOT / "install.bat"
-INSTALL_SH = REPO_ROOT / "install.sh"
+INSTALL_PS1 = REPO_ROOT / "install.ps1"
+RELEASE_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release.yml"
 
 
 def test_install_bat_is_ascii_crlf_and_verifies_release_checksums():
@@ -28,19 +29,31 @@ def test_install_bat_is_ascii_crlf_and_verifies_release_checksums():
     assert ":ChecksumFailed" in text
 
 
-def test_install_sh_prefers_the_verified_release_wheel():
-    text = INSTALL_SH.read_text(encoding="utf-8")
+def test_install_bat_fails_closed_without_release_checksums():
+    text = INSTALL_BAT.read_text(encoding="ascii")
 
-    assert "blitz-unlock-wheel.zip" in text
+    # There is deliberately no unverified source fallback: an unavailable
+    # release or checksum file stops the install with instructions.
+    assert "SOURCE_ZIP" not in text
+    assert ":DownloadSource" not in text
+    assert "using the latest source instead" not in text
+    assert "Release checksums are unavailable; refusing to install." in text
+
+
+def test_install_ps1_verifies_the_release_installer():
+    text = INSTALL_PS1.read_text(encoding="utf-8-sig")
+
     assert "SHA256SUMS.txt" in text
-    assert "verify_release_zip" in text
-    assert "install_from_source" in text
+    assert "Get-FileHash" in text
+    assert "install.bat did not match its published SHA-256 checksum" in text
+    assert "raw.githubusercontent.com/$repo/main/install.bat" not in text
+    assert "sourceUrl" not in text
 
 
-def test_release_publishes_the_shell_installer_for_one_click_updates():
-    workflow = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+def test_release_publishes_only_the_windows_installer():
+    workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
 
-    # The in-app updater downloads install.sh from the latest release on
-    # macOS/Linux, so it must be a published, checksum-listed asset.
-    assert "cp install.bat install.sh release-assets/" in workflow
-    assert "sha256sum install.bat install.sh" in workflow
+    assert "cp install.bat release-assets/" in workflow
+    assert "cp install.bat install.sh release-assets/" not in workflow
+    assert "sha256sum install.bat blitz-unlock-wheel.zip" in workflow
+    assert "install.sh" not in workflow

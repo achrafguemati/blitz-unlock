@@ -249,6 +249,35 @@ def test_resolve_platform_paths_unsupported(monkeypatch):
         resolve_platform_paths(info)
 
 
+def test_pre_update_backup_failure_aborts(monkeypatch, tmp_path):
+    import blitz_cli.cli as cli_mod
+
+    class FailingBackupManager:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        def create_snapshot(self, *_args, **_kwargs):
+            raise OSError("disk full")
+
+    monkeypatch.setattr(cli_mod, "BackupManager", FailingBackupManager)
+
+    app_dir = tmp_path / "Blitz"
+    app_dir.mkdir()
+    asar = app_dir / "resources" / "app.asar"
+    asar.parent.mkdir(parents=True)
+    asar.write_bytes(b"live")
+    paths = SimpleNamespace(
+        app_dir=app_dir,
+        asar=asar,
+        index_node=app_dir / "resources" / "binaries" / "index.node",
+        blitz_core_node=app_dir / "resources" / "binaries" / "blitz_core.node",
+    )
+    info = SimpleNamespace(system="Windows", machine="AMD64")
+
+    with pytest.raises(BackupError, match="pre-update backup"):
+        cli_mod._snapshot_before_update(BlitzCLIConfig(), paths, info, None)
+
+
 # ── Backup ────────────────────────────────────────────────────────────────────
 
 
@@ -986,6 +1015,33 @@ def test_patch_cached_cores(monkeypatch, tmp_path):
 
     assert patch_cached_cores(paths) == 1
     assert core_state(cached) == "patched"
+
+
+def test_sync_cached_cores_skips_unknown_layouts(monkeypatch, tmp_path):
+    from blitz_cli.native_patch import core_state, sync_cached_cores
+
+    source = tmp_path / "live" / "blitz_core.node"
+    source.parent.mkdir()
+    _write_fake_core(source)
+
+    deps = tmp_path / "Blitz" / "blitz-deps"
+    known = deps / "3.0.35" / "blitz_core.node"
+    known.parent.mkdir(parents=True)
+    _write_fake_core(known, patched=True)
+
+    unknown = deps / "2.9.0" / "blitz_core.node"
+    unknown.parent.mkdir(parents=True)
+    unknown_bytes = b"\x00" * 128
+    unknown.write_bytes(unknown_bytes)
+
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    assert sync_cached_cores(source) == 1
+
+    assert core_state(known) == "pristine"
+    assert known.read_bytes() == source.read_bytes()
+    # An unrecognized module may belong to another Blitz build and must not
+    # be overwritten with this build's pristine module.
+    assert unknown.read_bytes() == unknown_bytes
 
 
 # ── Exceptions ────────────────────────────────────────────────────────────────

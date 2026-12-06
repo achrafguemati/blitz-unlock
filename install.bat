@@ -14,7 +14,6 @@ REM then patch). The upgrade verifies that Blitz starts and rolls back
 REM automatically when it does not.
 
 set "REPO=achrafguemati/blitz-unlock"
-set "SOURCE_ZIP=https://github.com/%REPO%/archive/refs/heads/main.zip"
 set "WHEEL_ZIP=https://github.com/%REPO%/releases/latest/download/blitz-unlock-wheel.zip"
 set "SUMS_URL=https://github.com/%REPO%/releases/latest/download/SHA256SUMS.txt"
 set "CONFIG=%USERPROFILE%\.config\blitz-unlock\config.yaml"
@@ -124,12 +123,8 @@ if exist "%~dp0blitz_unlock-*.whl" goto :InstallBundledWheel
 
 call :DownloadReleaseWheel
 if defined CHECKSUM_FAILED goto :ChecksumFailed
-if not errorlevel 1 goto :InstallWheel
-
-echo The release bundle was not available; using the latest source instead.
-call :DownloadSource
 if errorlevel 1 goto :DownloadFailed
-goto :InstallSource
+goto :InstallWheel
 
 :InstallLocal
 set "SRC=%~dp0."
@@ -240,8 +235,9 @@ echo.
 echo The installer sets up Python and Node.js if needed, installs the
 echo latest blitz-unlock release, updates Blitz, applies the recommended
 echo patches, and verifies that Blitz starts. The release download is
-echo checked against the published SHA-256 checksums. If patching breaks
-echo Blitz, it rolls back to the pristine files.
+echo checked against the published SHA-256 checksums; if the checksums
+echo are missing or do not match, nothing is installed. If patching
+echo breaks Blitz, it rolls back to the pristine files.
 goto :Finish
 
 :DownloadFailed
@@ -420,7 +416,7 @@ call :DownloadFile "%WHEEL_ZIP%" "%WORK%\release.zip"
 if errorlevel 1 exit /b 1
 call :DownloadFile "%SUMS_URL%" "%WORK%\SHA256SUMS.txt"
 if errorlevel 1 (
-    echo [!] Release checksums are unavailable; using the source path instead.
+    echo [!] Release checksums are unavailable; refusing to install.
     exit /b 1
 )
 call :VerifySHA256 "%WORK%\release.zip" "blitz-unlock-wheel.zip" "%WORK%\SHA256SUMS.txt"
@@ -433,19 +429,6 @@ if errorlevel 1 exit /b 1
 for /f "delims=" %%W in ('dir /b /a-d "%WORK%\release\*.whl" 2^>nul') do set "WHEEL=%WORK%\release\%%W"
 if not defined WHEEL exit /b 1
 if not exist "%WHEEL%" exit /b 1
-exit /b 0
-
-:DownloadSource
-echo.
-echo Downloading the latest source...
-call :ResetWork
-if errorlevel 1 exit /b 1
-call :DownloadFile "%SOURCE_ZIP%" "%WORK%\source.zip"
-if errorlevel 1 exit /b 1
-call :ExtractZip "%WORK%\source.zip" "%WORK%\source"
-if errorlevel 1 exit /b 1
-if not exist "%WORK%\source\blitz-unlock-main\pyproject.toml" exit /b 1
-set "SRC=%WORK%\source\blitz-unlock-main"
 exit /b 0
 
 :DownloadFile

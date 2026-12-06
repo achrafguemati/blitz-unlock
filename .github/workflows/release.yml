@@ -56,8 +56,6 @@ jobs:
           black --check src tests tools
           mypy src
           python tools/build_update_badge.py --check
-          bash -n install.sh
-          shellcheck install.sh
           pytest -q
 
       - name: Build distributions
@@ -79,7 +77,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p release-assets
-          cp install.bat install.sh release-assets/
+          cp install.bat release-assets/
           python - <<'PY'
           from pathlib import Path
 
@@ -89,7 +87,7 @@ jobs:
           PY
           cp dist/*.whl dist/*.tar.gz release-assets/
           (cd release-assets && zip -j blitz-unlock-wheel.zip ./*.whl)
-          (cd release-assets && sha256sum install.bat install.sh blitz-unlock-wheel.zip ./*.whl ./*.tar.gz > SHA256SUMS.txt)
+          (cd release-assets && sha256sum install.bat blitz-unlock-wheel.zip ./*.whl ./*.tar.gz > SHA256SUMS.txt)
 
       - name: Attest release artifacts
         uses: actions/attest-build-provenance@v4.2.2

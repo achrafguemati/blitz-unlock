@@ -5,8 +5,9 @@
 #
 #   iwr -useb https://raw.githubusercontent.com/achrafguemati/blitz-unlock/main/install.ps1 | iex
 #
-# It downloads the standalone installer and hands over to it. The batch file
-# installs Python/Node.js when needed, installs the latest package, applies the
+# It downloads the standalone installer and its release checksums, verifies the
+# SHA-256 digest, and only then hands over to it. The batch file installs
+# Python/Node.js when needed, installs the latest verified package, applies the
 # recommended patches, verifies Blitz, and rolls back on failure.
 
 $ErrorActionPreference = "Stop"
@@ -19,8 +20,9 @@ try {
 
 $repo = "achrafguemati/blitz-unlock"
 $releaseUrl = "https://github.com/$repo/releases/latest/download/install.bat"
-$sourceUrl = "https://raw.githubusercontent.com/$repo/main/install.bat"
+$sumsUrl = "https://github.com/$repo/releases/latest/download/SHA256SUMS.txt"
 $destination = Join-Path $env:TEMP "blitz-unlock-install.bat"
+$sumsPath = Join-Path $env:TEMP "blitz-unlock-SHA256SUMS.txt"
 
 Write-Host ""
 Write-Host "  Blitz Unlock - Windows installer" -ForegroundColor Cyan
@@ -28,12 +30,47 @@ Write-Host ""
 
 try {
     Invoke-WebRequest -UseBasicParsing -Uri $releaseUrl -OutFile $destination
+    Invoke-WebRequest -UseBasicParsing -Uri $sumsUrl -OutFile $sumsPath
 } catch {
-    Write-Host "  Release asset unavailable; using the latest source installer." -ForegroundColor Yellow
-    Invoke-WebRequest -UseBasicParsing -Uri $sourceUrl -OutFile $destination
+    Remove-Item -LiteralPath $destination, $sumsPath -Force -ErrorAction SilentlyContinue
+    Write-Host "  Could not download the latest release and its checksums." -ForegroundColor Red
+    Write-Host "  Download install.bat manually from:" -ForegroundColor Red
+    Write-Host "  https://github.com/$repo/releases/latest" -ForegroundColor Red
+    throw "Blitz Unlock installer download failed."
 }
 
-& $destination @args --yes
-if ($LASTEXITCODE -ne 0) {
-    throw "Blitz Unlock installer failed with exit code $LASTEXITCODE."
+$expected = $null
+foreach ($line in Get-Content -LiteralPath $sumsPath) {
+    $parts = $line.Trim() -split '\s+', 2
+    if ($parts.Count -eq 2) {
+        $name = $parts[1].Trim()
+        if ($name.StartsWith("*")) {
+            $name = $name.Substring(1)
+        }
+        if ($name -eq "install.bat") {
+            $expected = $parts[0].Trim().ToLowerInvariant()
+        }
+    }
+}
+
+if (-not $expected) {
+    Remove-Item -LiteralPath $destination, $sumsPath -Force -ErrorAction SilentlyContinue
+    throw "The release checksum file does not list install.bat. Nothing was run."
+}
+
+$actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $destination).Hash.ToLowerInvariant()
+if ($actual -ne $expected) {
+    Remove-Item -LiteralPath $destination, $sumsPath -Force -ErrorAction SilentlyContinue
+    throw "install.bat did not match its published SHA-256 checksum. Nothing was run."
+}
+
+Remove-Item -LiteralPath $sumsPath -Force -ErrorAction SilentlyContinue
+
+try {
+    & $destination @args --yes
+    if ($LASTEXITCODE -ne 0) {
+        throw "Blitz Unlock installer failed with exit code $LASTEXITCODE."
+    }
+} finally {
+    Remove-Item -LiteralPath $destination -Force -ErrorAction SilentlyContinue
 }

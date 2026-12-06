@@ -202,15 +202,21 @@
             tone: "warn",
             label: "Blitz " + latest + " is ready",
             detail:
-              "Update now to install Blitz " +
-              latest +
-              " and reapply the patches. Blitz will restart automatically.",
+              s.autoUpdate === false
+                ? "Blitz " +
+                  latest +
+                  " is supported, but automatic updates are available on Windows only."
+                : "Update now to install Blitz " +
+                  latest +
+                  " and reapply the patches. Blitz will restart automatically.",
             banner: true,
-            action: "installer",
+            action: s.autoUpdate === false ? null : "installer",
             hint:
-              "Blitz auto-update is disabled. The one-click update installs Blitz " +
-              latest +
-              " and reapplies the patch. If patching fails, Blitz stays on the new build and runs normally without patches.",
+              s.autoUpdate === false
+                ? "Open Release notes to install the update manually on this platform."
+                : "Blitz auto-update is disabled. The one-click update installs Blitz " +
+                  latest +
+                  " and reapplies the patch. If patching fails, Blitz stays on the new build and runs normally without patches.",
           };
         }
         return {
@@ -240,11 +246,15 @@
           tone: "warn",
           label: "Patch " + patchLatest + " is ready",
           detail:
-            "Update now to install the latest official release. Blitz will close and reopen automatically.",
+            s.autoUpdate === false
+              ? "A newer blitz-unlock release is available, but automatic updates are available on Windows only."
+              : "Update now to install the latest official release. Blitz will close and reopen automatically.",
           banner: true,
-          action: "installer",
+          action: s.autoUpdate === false ? null : "installer",
           hint:
-            "The installer updates blitz-unlock and Blitz when needed, then reapplies the patches when supported. Your account and settings are not changed.",
+            s.autoUpdate === false
+              ? "Open Release notes to download and install the release manually on this platform."
+              : "The installer updates blitz-unlock and Blitz when needed, then reapplies the patches when supported. Your account and settings are not changed.",
         };
       }
 
@@ -555,7 +565,7 @@
       }
     }
 
-    function openPanel() {
+    function openPanel(focusFirst) {
       closePanel();
       var info = statusInfo();
       var tone = TONES[info.tone] || TONES.muted;
@@ -613,6 +623,7 @@
       );
       checkBtn.type = "button";
       checkBtn.className = "bu-check";
+      checkBtn.setAttribute("data-bu-focus", "check");
       checkBtn.setAttribute("aria-label", "Check for Blitz and patch updates now");
       if (state && state.checking) checkBtn.disabled = true;
       checkBtn.addEventListener("click", function (event) {
@@ -635,6 +646,7 @@
         "\u00d7"
       );
       close.type = "button";
+      close.setAttribute("data-bu-focus", "close");
       close.setAttribute("aria-label", "Close patch status");
       close.addEventListener("click", closePanel);
       head.appendChild(titleWrap);
@@ -721,6 +733,7 @@
         );
         updateBtn.type = "button";
         updateBtn.className = "bu-primary";
+        updateBtn.setAttribute("data-bu-focus", "update");
         updateBtn.disabled = action.busy;
         updateBtn.setAttribute(
           "aria-label",
@@ -740,6 +753,7 @@
         "Release notes"
       );
       ghBtn.type = "button";
+      ghBtn.setAttribute("data-bu-focus", "release");
       ghBtn.addEventListener("click", function (event) {
         if (!event || !event.isTrusted) return;
         openExternal(state && state.releaseUrl, REPO_RELEASE_URL);
@@ -782,21 +796,41 @@
       document.body.appendChild(overlay);
       ui.panel = overlay;
       document.addEventListener("keydown", onPanelKey);
-      try {
-        close.focus();
-      } catch (e) {}
+      if (focusFirst !== false) {
+        try {
+          close.focus();
+        } catch (e) {}
+      }
     }
 
     function renderPanel() {
       if (!ui.panel || !ui.panelBody) return;
+      var active = document.activeElement;
+      var hadFocus = !!(
+        active &&
+        ui.panel.contains(active) &&
+        active.getAttribute
+      );
+      var focusName = hadFocus ? active.getAttribute("data-bu-focus") || "" : "";
       var scroll = ui.panelBody.parentElement
         ? ui.panelBody.parentElement.scrollTop
         : 0;
       var wasOpen = !!ui.panel;
       closePanel();
-      if (wasOpen) openPanel();
+      if (wasOpen) openPanel(false);
       if (ui.panelBody && ui.panelBody.parentElement) {
         ui.panelBody.parentElement.scrollTop = scroll;
+      }
+      if (hadFocus && ui.panel) {
+        var target = focusName
+          ? ui.panel.querySelector('[data-bu-focus="' + focusName + '"]')
+          : null;
+        if (!target) {
+          target = ui.panel.querySelector('[data-bu-focus="close"]');
+        }
+        try {
+          if (target) target.focus();
+        } catch (e) {}
       }
     }
 
