@@ -7,11 +7,13 @@ regression that would stop cmd.exe from parsing the batch file.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 INSTALL_BAT = REPO_ROOT / "install.bat"
 INSTALL_PS1 = REPO_ROOT / "install.ps1"
+CI_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 RELEASE_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release.yml"
 
 
@@ -38,6 +40,69 @@ def test_install_bat_fails_closed_without_release_checksums():
     assert ":DownloadSource" not in text
     assert "using the latest source instead" not in text
     assert "Release checksums are unavailable; refusing to install." in text
+
+
+def test_install_bat_provisions_pinned_private_runtimes():
+    text = INSTALL_BAT.read_text(encoding="ascii")
+
+    # A machine without Python, Node.js, winget, or administrator rights must
+    # still be able to install. The downloads are versioned and hash-pinned.
+    assert "python-3.14.10-embed-amd64.zip" in text
+    assert "90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159" in text
+    assert "node-v24.23.0-win-x64.zip" in text
+    assert "7f8cb5585b380e593928948c25f94dedea987f5f5a8d51fbbf3b2a1511cc8772" in text
+    assert "BLITZ_UNLOCK_FORCE_PORTABLE" in text
+    assert '--target "%PIP_TARGET%"' in text
+    assert "call :CleanPortablePackage" in text
+    assert 'rmdir /s /q "%PIP_TARGET%\\blitz_cli"' in text
+
+    # The embeddable interpreter must not inherit user site-packages or
+    # PYTHONPATH: an older blitz_cli in %APPDATA% must never win.
+    assert "echo Lib\\site-packages" in text
+    assert "echo import site" not in text
+    assert "python314._pth" in text
+    assert ":WritePortablePth" in text
+    assert "call :WritePortablePth" in text
+    assert '"%PY_DIR%\\python.exe" -m pip --version' in text
+
+    # Hash verification must fail closed, and must work before Python exists.
+    assert ":VerifyFileHashPS" in text
+    assert "$env:BLITZ_HASH_FILE" in text
+    assert "if (-not $h -or $h -ne $env:BLITZ_HASH_EXPECTED)" in text
+
+    # Paths reach PowerShell through the environment, so apostrophes in a
+    # Windows profile name cannot break quoting.
+    assert "$env:DL_URL" in text and "$env:DL_OUT" in text
+    assert "$env:ZIP_FILE" in text and "$env:ZIP_DEST" in text
+
+
+def test_install_bat_has_no_undefined_subroutine_targets():
+    text = INSTALL_BAT.read_text(encoding="ascii")
+
+    labels = set(re.findall(r"^:([A-Za-z0-9_]+)\s*$", text, re.MULTILINE))
+    references = set(re.findall(r"\b(?:call|goto)\s+:([A-Za-z0-9_]+)", text))
+
+    assert references - labels == set()
+
+
+def test_install_bat_uses_a_safe_working_directory_and_launcher():
+    text = INSTALL_BAT.read_text(encoding="ascii")
+
+    assert 'cd /d "%WORK%"' in text
+    assert ":RunUpgrade" in text
+    assert "call :ResetWork" in text
+    assert 'cd /d "%LOCALAPPDATA%\\blitz-unlock"' in text
+    assert "blitz.cmd" in text
+
+
+def test_ci_runs_the_windows_installer_smoke_test():
+    workflow = CI_WORKFLOW.read_text(encoding="utf-8")
+
+    assert "windows-installer-smoke" in workflow
+    assert "BLITZ_UNLOCK_FORCE_PORTABLE" in workflow
+    assert "install.bat --dry-run --yes" in workflow
+    assert "private Python was not installed" in workflow
+    assert "private Node.js was not installed" in workflow
 
 
 def test_install_ps1_verifies_the_release_installer():

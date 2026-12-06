@@ -6,9 +6,10 @@
 #   iwr -useb https://raw.githubusercontent.com/achrafguemati/blitz-unlock/main/install.ps1 | iex
 #
 # It downloads the standalone installer and its release checksums, verifies the
-# SHA-256 digest, and only then hands over to it. The batch file installs
-# Python/Node.js when needed, installs the latest verified package, applies the
-# recommended patches, verifies Blitz, and rolls back on failure.
+# SHA-256 digest, and only then hands over to it. The batch file provisions
+# private Python/Node.js runtimes when needed, installs the latest verified
+# package, applies the recommended patches, verifies Blitz, and rolls back on
+# failure. No administrator rights are required.
 
 $ErrorActionPreference = "Stop"
 

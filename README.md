@@ -40,14 +40,27 @@ to the Blitz client files on your own machine and are fully reversible with
 
 ## Install
 
+### Requirements
+
+- Windows 10 (1809 or newer) or Windows 11, x64. Windows 11 on ARM64 can run
+  the x64 runtimes under emulation.
+- About 400 MB of free disk space and an internet connection for the first run.
+- No administrator rights, Python, Node.js, Git, or package manager required.
+
+The installer uses a compatible Python 3.10+ and Node.js 18+ already on the
+machine when available. Otherwise it downloads pinned, checksum-verified
+standalone builds into `%LOCALAPPDATA%\blitz-unlock\runtime` and uses them only
+for blitz-unlock. It never edits the system `PATH`, never needs admin rights,
+and does not disturb other Python or Node.js installations. If the standalone
+downloads cannot run on the machine, it tries `winget` as a fallback.
+
 ### Windows (one-click)
 
 1. Download [install.bat](https://github.com/achrafguemati/blitz-unlock/releases/latest/download/install.bat).
 2. Double-click it. If Windows SmartScreen warns about the downloaded file,
    choose **More info** -> **Run anyway** to continue.
 
-The batch file installs Python 3.12 and Node.js LTS with `winget` when they are
-missing, downloads the latest release bundle, and verifies it against the
+The batch file downloads the latest release bundle and verifies it against the
 published `SHA256SUMS.txt`. It refuses to install when the checksums are
 missing or do not match. It then writes the recommended patch configuration,
 updates Blitz, applies the patches, and verifies that Blitz starts. If patching
@@ -61,8 +74,17 @@ install.bat --verbose
 install.bat --yes
 ```
 
-The batch invokes the CLI as `python -m blitz_cli`, so the `blitz` command does
-not need to be on `PATH`.
+`--dry-run` does not change Blitz, write the recommended configuration, or
+create the launcher. The first run can still download and install the
+blitz-unlock package and its private runtimes.
+
+The installer creates a launcher at
+`%LOCALAPPDATA%\blitz-unlock\bin\blitz.cmd`, so the `blitz` command does not need
+to be on `PATH`:
+
+```bat
+"%LOCALAPPDATA%\blitz-unlock\bin\blitz.cmd" status
+```
 
 ### Windows (PowerShell one-liner)
 
@@ -73,7 +95,7 @@ iwr -useb https://raw.githubusercontent.com/achrafguemati/blitz-unlock/main/inst
 The PowerShell script is only a bootstrap. It downloads `install.bat` and
 `SHA256SUMS.txt` from the latest release, verifies the batch file's SHA-256
 digest, and runs it only when they match. It never falls back to an unverified
-copy. The batch installer also installs Python and Node.js when they are
+copy. The batch installer also provisions Python and Node.js when they are
 missing.
 
 ### From source (developers)
@@ -183,7 +205,9 @@ offline test.
 
 ## Supported platforms
 
-blitz-unlock is distributed and supported on **Windows 10/11 x64** only.
+blitz-unlock is distributed and supported on **Windows 10 (1809 or newer) and
+Windows 11, x64**. On Windows 11 ARM64, the x64 Python and Node.js runtimes run
+under Microsoft's emulation; native ARM64 builds are not published yet.
 
 Blitz does not publish a Linux client. macOS and Linux code paths remain in the
 package as unadvertised, best-effort development code; they are not covered by
@@ -365,6 +389,33 @@ blitz doctor
 blitz rollback --list
 ```
 
+## Uninstall
+
+1. Restore Blitz before removing the tool:
+
+   ```bat
+   "%LOCALAPPDATA%\blitz-unlock\bin\blitz.cmd" rollback
+   ```
+
+   If the launcher is already gone, run `python -m blitz_cli rollback` with the
+   Python that installed the package, or reinstall Blitz.
+
+2. Remove blitz-unlock itself:
+
+   - **Private runtime (the default on machines without Python):** delete
+     `%LOCALAPPDATA%\blitz-unlock`. There is no system Python package to
+     uninstall.
+   - **Existing system Python:** run `python -m pip uninstall blitz-unlock`,
+     then delete `%LOCALAPPDATA%\blitz-unlock` to remove the launcher. Shared
+     dependencies such as `requests` may remain; they are safe to leave.
+
+3. Optional: delete `%USERPROFILE%\.config\blitz-unlock` to remove the patch
+   configuration.
+
+Uninstalling blitz-unlock never uninstalls Blitz. Backups under
+`%LOCALAPPDATA%\Programs\.blitz-cli-backups` can be deleted after confirming
+that Blitz starts without patches.
+
 ## Security
 
 - Blitz installer downloads are **verified by default**. The update feed's
@@ -374,11 +425,14 @@ blitz rollback --list
   workflow verifies that the tag matches both `pyproject.toml` and
   `blitz_cli.__version__` before building. Each artifact also receives a
   GitHub build-provenance attestation.
+- The standalone Python, pip, and Node.js downloads in `install.bat` are
+  version-pinned and checked against SHA-256 digests embedded in the installer
+  before they are extracted. A changed download is refused.
 - Before installing a downloaded release, you can verify it:
 
   ```bash
   sha256sum -c SHA256SUMS.txt
-  gh attestation verify blitz_unlock-2.6.0-py3-none-any.whl \
+  gh attestation verify blitz_unlock-2.7.0-py3-none-any.whl \
     --repo achrafguemati/blitz-unlock
   ```
 - Patch files are JSON schema-validated. Absolute paths and `..` traversal are
@@ -403,26 +457,56 @@ with shell privileges.
 
 Start with the diagnostics, which do not modify Blitz:
 
-```bash
-blitz doctor                 # install, Node.js, backups, disk, update feed
-blitz doctor --offline       # skip the network check
-blitz status                 # version, patch state, native module state
-blitz status --json          # same data for scripts and support tickets
+```bat
+"%LOCALAPPDATA%\blitz-unlock\bin\blitz.cmd" doctor
+"%LOCALAPPDATA%\blitz-unlock\bin\blitz.cmd" doctor --offline
+"%LOCALAPPDATA%\blitz-unlock\bin\blitz.cmd" status
+"%LOCALAPPDATA%\blitz-unlock\bin\blitz.cmd" status --json
 ```
 
+If that launcher is not available, use `python -m blitz_cli` with the Python
+that installed the package.
+
+- **SmartScreen warns about `install.bat`** — choose **More info** ->
+  **Run anyway**. You can check the file first with
+  `Get-FileHash .\install.bat -Algorithm SHA256` and compare it with the
+  `install.bat` entry in the release's `SHA256SUMS.txt`.
+- **Antivirus or Windows Defender blocks the download or runtime** — allow
+  `%LOCALAPPDATA%\blitz-unlock` and the installer's `%TEMP%` folder. The
+  installer downloads official Python, pip, and Node.js builds only from
+  python.org, files.pythonhosted.org, and nodejs.org, and verifies each against
+  a built-in SHA-256 digest before extracting it. Nothing is installed with
+  administrator rights.
+- **Download fails behind a proxy or firewall** — the installer uses the
+  Windows system proxy settings. If your network needs an explicit proxy, set
+  `HTTPS_PROXY` before running it. The required hosts are `github.com`,
+  `objects.githubusercontent.com`, `raw.githubusercontent.com`,
+  `www.python.org`, `files.pythonhosted.org`, `pypi.org`, and `nodejs.org`.
+- **"Python 3.10+ could not be installed automatically" or "Node.js 18+ could
+  not be installed automatically"** — check the internet connection and free
+  disk space, then rerun. As a fallback, install Python 3.10+ and Node.js 18+
+  manually and run the installer again. To force a clean private runtime,
+  delete `%LOCALAPPDATA%\blitz-unlock\runtime` first.
+- **Windows 11 ARM64** — the installer uses x64 Python and Node.js under
+  Microsoft's emulation. If those binaries cannot start, it tries `winget`. A
+  native ARM64 bundle is not published yet.
 - **Patched Blitz exits immediately** — the CLI should already have rolled
-  back. Run `blitz rollback` if it did not, then `blitz verify` to confirm the
-  unpatched build starts.
+  back. Run `rollback` if it did not, then `verify` to confirm the unpatched
+  build starts.
 - **"not supported by blitz-unlock"** — the installed Blitz build is newer than
-  the patch set. Update blitz-unlock, or run `blitz upgrade` to accept the new
-  Blitz build unpatched. Use `--force` only after checking the patch anchors
+  the patch set. Update blitz-unlock, or run `upgrade` to accept the new Blitz
+  build unpatched. Use `--force` only after checking the patch anchors
   yourself.
 - **Blitz not found** — set `BLITZ_CLI_BLITZ_DIR` to the folder containing
-  `Blitz.exe`, then rerun `blitz doctor`.
-- **`npx` or Node.js missing** — install Node.js 18 or newer. The repack step
-  uses `@electron/asar` through `npx`.
-- **A patch update is available** — run `blitz patch` after updating the
-  package. The update badge shows the same command.
+  `Blitz.exe`, then rerun `doctor`.
+- **`npx` or Node.js missing** — the installer should provision a private
+  Node.js. If you installed the Python package manually, install Node.js 18 or
+  newer; the repack step uses `@electron/asar` through `npx`.
+- **A patch update is available** — rerun the installer, or run `patch` after
+  updating the package. The update badge shows the same command.
+- **The installer window closes before you can read an error** — open Command
+  Prompt in the download folder and run `install.bat --yes`. The window stays
+  open and shows the failing step.
 
 ## Development
 

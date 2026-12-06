@@ -3,7 +3,7 @@
 ## Supported versions
 
 Security fixes are provided for the latest release line. At the time of
-writing that is **2.6.x**.
+writing that is **2.7.x**.
 
 ## Reporting a vulnerability
 

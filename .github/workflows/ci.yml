@@ -59,3 +59,72 @@ jobs:
 
       - name: Run tests
         run: pytest -q
+
+  windows-installer-smoke:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: "24"
+
+      - name: Build a wheel
+        run: |
+          python -m pip install --upgrade build
+          python -m build --wheel
+
+      - name: Build a minimal Blitz fixture
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = Join-Path $env:RUNNER_TEMP "installer-smoke"
+          New-Item -ItemType Directory -Force -Path "$root\app", "$root\Blitz\resources" | Out-Null
+          Set-Content -LiteralPath "$root\app\package.json" `
+            -Value '{"name":"blitz","version":"3.0.35","main":"main.js"}' -Encoding ascii
+          Set-Content -LiteralPath "$root\app\main.js" -Value '// test fixture' -Encoding ascii
+          npx --yes @electron/asar pack "$root\app" "$root\Blitz\resources\app.asar"
+
+      - name: Run the installer in a disposable profile
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = Join-Path $env:RUNNER_TEMP "installer-smoke"
+          Copy-Item install.bat $root
+          Copy-Item (Get-ChildItem dist\*.whl | Select-Object -First 1).FullName $root
+          New-Item -ItemType Directory -Force -Path "$root\localappdata", "$root\profile" | Out-Null
+
+          $env:LOCALAPPDATA = "$root\localappdata"
+          $env:USERPROFILE = "$root\profile"
+          $env:BLITZ_CLI_BLITZ_DIR = "$root\Blitz"
+          $env:BLITZ_UNLOCK_FORCE_PORTABLE = "1"
+
+          Push-Location $root
+          try {
+            & .\install.bat --dry-run --yes
+            if ($LASTEXITCODE -ne 0) {
+              throw "installer exited with $LASTEXITCODE"
+            }
+          } finally {
+            Pop-Location
+          }
+
+          $py = "$root\localappdata\blitz-unlock\runtime\python\python.exe"
+          $node = "$root\localappdata\blitz-unlock\runtime\node\node.exe"
+          if (-not (Test-Path $py)) { throw "private Python was not installed" }
+          if (-not (Test-Path $node)) { throw "private Node.js was not installed" }
+
+          & $py -m blitz_cli --version
+          if ($LASTEXITCODE -ne 0) { throw "the CLI did not start" }
+          & $node --version
+          if ($LASTEXITCODE -ne 0) { throw "Node.js did not start" }
+
+          $launcher = "$root\localappdata\blitz-unlock\bin\blitz.cmd"
+          if (Test-Path $launcher) { throw "a dry run created the launcher" }

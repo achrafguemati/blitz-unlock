@@ -2,6 +2,39 @@
 
 All notable changes to blitz-unlock are documented in this file.
 
+## [2.7.0] — 2026-12-06
+
+### Added
+- The Windows installer now provisions a private, per-user Python 3.14.10,
+  pip 26.3, and Node.js 24.23.0 runtime when compatible system installs are
+  missing. It needs no administrator rights, does not modify the system
+  `PATH`, and does not require Python, Node.js, Git, or `winget` to be present.
+  `winget` remains a fallback when the standalone downloads cannot run.
+- The installer creates `%LOCALAPPDATA%\blitz-unlock\bin\blitz.cmd`, so the CLI
+  works without Python's `Scripts` directory being on `PATH`.
+- Windows CI now runs the batch installer end to end in a disposable profile,
+  including the private runtime, wheel install, and CLI startup.
+
+### Changed
+- Standalone Python, pip, and Node.js downloads are version-pinned and checked
+  against SHA-256 digests embedded in `install.bat` before extraction. The
+  release wheel remains checked against the release's `SHA256SUMS.txt`.
+- Runtime detection now validates the minimum version plus `pip` or `npx`
+  availability; an incomplete private runtime is repaired instead of reused.
+  The private Python `_pth` file keeps user site-packages and `PYTHONPATH` out
+  of the runtime, and stale `blitz_cli` package directories are removed before
+  an upgrade.
+- README now documents the no-admin runtime, requirements, ARM64, SmartScreen,
+  antivirus, proxy, uninstall, and recovery steps.
+
+### Fixed
+- Download and ZIP extraction fallbacks now pass paths through environment
+  variables, so an apostrophe in a Windows profile name no longer breaks
+  PowerShell quoting.
+- A portable Node.js tree can now be installed across drives, and installer
+  self-checks run outside the user's current directory so a stray `blitz_cli`
+  folder cannot shadow the installed package.
+
 ## [2.6.0] — 2026-12-06
 
 ### Changed
