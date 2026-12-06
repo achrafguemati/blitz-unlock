@@ -269,7 +269,7 @@ echo ============================================================
 echo Blitz is installed and ready.
 echo If patches were applied, the build was launched and checked.
 echo.
-echo If this Blitz build is newer than the patches support, it was
+echo If the patches could not be applied to this Blitz build, it was
 echo installed and left unpatched so it still works. Run this
 echo installer again after a patch update.
 echo.

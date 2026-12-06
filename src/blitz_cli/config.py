@@ -86,9 +86,9 @@ class BlitzCLIConfig:
     dry_run: bool = False
     verbose: bool = False
     quiet: bool = False
-    force: bool = False
+    force: bool = False  # accepted for backwards compatibility; patches are attempted anyway
     no_backup: bool = False
-    strict_versions: bool = False  # accepted for backwards compatibility
+    strict_versions: bool = False  # only patch builds listed as verified in this release
 
     # Patch control
     enabled_patches: List[str] = field(default_factory=list)

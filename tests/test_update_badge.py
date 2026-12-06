@@ -223,3 +223,104 @@ def test_update_badge_sources_are_present():
     assert RENDERER_SOURCE.exists()
     assert MAIN_SOURCE.exists()
     assert "window.__blitzUnlockUpdate" in MAIN_SOURCE.read_text(encoding="utf-8")
+
+
+def test_update_badge_does_not_block_unverified_blitz_versions():
+    renderer = RENDERER_SOURCE.read_text(encoding="utf-8")
+
+    assert "needs a patch" not in renderer
+    assert "isn't supported yet" not in renderer
+    assert "Patching is blocked" not in renderer
+    assert "blitz-untested:" in renderer
+    assert "still attempts the patches" in renderer
+
+
+def _badge_state(**overrides):
+    state = {
+        "installed": "3.0.35",
+        "latestBlitz": "3.0.35",
+        "patchVersion": __version__,
+        "patchLatest": __version__,
+        "supportedVersions": ["3.0.35"],
+        "autoUpdate": True,
+        "error": None,
+        "checking": False,
+        "installing": False,
+    }
+    state.update(overrides)
+    return state
+
+
+def _badge_status(tmp_path, **overrides):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required to exercise the badge renderer")
+
+    harness = tmp_path / "badge_status.js"
+    harness.write_text(
+        """
+const fs = require("fs");
+const vm = require("vm");
+const sourcePath = process.argv[2];
+const state = JSON.parse(process.argv[3]);
+global.window = {
+  __blitzUnlockUpdate: state,
+  addEventListener: function () {},
+};
+global.document = {
+  readyState: "loading",
+  addEventListener: function () {},
+};
+global.localStorage = {
+  getItem: function () { return null; },
+  setItem: function () {},
+};
+vm.runInThisContext(fs.readFileSync(sourcePath, "utf8"), { filename: sourcePath });
+process.stdout.write(JSON.stringify(window.__blitzUnlockBadgeStatus()));
+""",
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        [node, str(harness), str(RENDERER_SOURCE), json.dumps(_badge_state(**overrides))],
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_badge_offers_update_for_unverified_blitz_build(tmp_path):
+    status = _badge_status(
+        tmp_path,
+        latestBlitz="3.0.99",
+        supportedVersions=["3.0.35"],
+    )
+
+    assert status["key"] == "blitz-untested:3.0.99"
+    assert status["tone"] == "warn"
+    assert status["action"] == "installer"
+    assert "tries the patches" in status["detail"]
+
+
+def test_badge_reports_unverified_installed_build_as_attempted(tmp_path):
+    status = _badge_status(
+        tmp_path,
+        installed="3.0.99",
+        latestBlitz="3.0.99",
+        supportedVersions=["3.0.35"],
+    )
+
+    assert status["key"] == "untested:3.0.99"
+    assert status["tone"] == "warn"
+    assert status["action"] is None
+    assert "still attempts the patches" in status["detail"]
+    assert "runs normally without patches" in status["hint"]
+
+
+def test_badge_still_reports_offline_without_offering_an_update(tmp_path):
+    status = _badge_status(tmp_path, error="offline")
+
+    assert status["key"] == "unknown"
+    assert status["action"] is None
+    assert "unreachable" in status["detail"]

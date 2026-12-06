@@ -562,7 +562,7 @@ def test_asar_has_patch_marker_missing_file(tmp_path):
     [None, BlitzVersion.parse("3.0.37")],
     ids=["unknown", "newer"],
 )
-def test_run_patch_rejects_unsupported_version(monkeypatch, tmp_path, version):
+def test_run_patch_attempts_unverified_version(monkeypatch, tmp_path, version):
     import blitz_cli.cli as cli_mod
 
     asar = tmp_path / "app.asar"
@@ -570,6 +570,22 @@ def test_run_patch_rejects_unsupported_version(monkeypatch, tmp_path, version):
     paths = SimpleNamespace(asar=asar, app_dir=tmp_path)
     config = BlitzCLIConfig()
     monkeypatch.setattr(cli_mod, "read_blitz_version", lambda p: version)
+    touched = []
+    monkeypatch.setattr(cli_mod, "kill_blitz_processes", lambda *a: touched.append("kill"))
+    monkeypatch.setattr(cli_mod, "_ensure_pristine", lambda p: touched.append("pristine"))
+
+    assert run_patch_on_installed(config, paths, SimpleNamespace()) == 1
+    assert touched == ["kill", "pristine"]
+
+
+def test_run_patch_strict_versions_rejects_unverified_version(monkeypatch, tmp_path):
+    import blitz_cli.cli as cli_mod
+
+    asar = tmp_path / "app.asar"
+    asar.write_bytes(b"fake asar")
+    paths = SimpleNamespace(asar=asar, app_dir=tmp_path)
+    config = BlitzCLIConfig(strict_versions=True)
+    monkeypatch.setattr(cli_mod, "read_blitz_version", lambda p: BlitzVersion.parse("3.0.37"))
     touched = []
     monkeypatch.setattr(cli_mod, "kill_blitz_processes", lambda *a: touched.append("kill"))
     monkeypatch.setattr(cli_mod, "_ensure_pristine", lambda p: touched.append("pristine"))
@@ -759,7 +775,6 @@ def test_run_upgrade_installs_and_falls_back_to_normal_when_patch_fails(monkeypa
         "_install_from_installer",
         lambda *args, **_kwargs: installed.append(args[3]),
     )
-    monkeypatch.setattr(cli_mod, "is_version_supported", lambda *_a: True)
     monkeypatch.setattr(cli_mod, "run_patch_on_installed", lambda *_a: 1)
     restored = []
     monkeypatch.setattr(cli_mod, "_ensure_normal_install", lambda p: restored.append(p) or True)
@@ -781,7 +796,6 @@ def test_run_upgrade_fails_when_rollback_cannot_start(monkeypatch, tmp_path):
     monkeypatch.setattr(cli_mod, "download_installer", lambda *_a: installer)
     monkeypatch.setattr(cli_mod, "_snapshot_before_update", lambda *_a: None)
     monkeypatch.setattr(cli_mod, "_install_from_installer", lambda *_a, **_k: None)
-    monkeypatch.setattr(cli_mod, "is_version_supported", lambda *_a: True)
     monkeypatch.setattr(
         cli_mod,
         "run_patch_on_installed",
@@ -792,29 +806,7 @@ def test_run_upgrade_fails_when_rollback_cannot_start(monkeypatch, tmp_path):
     assert run_upgrade(BlitzCLIConfig(), None) == 1
 
 
-def test_run_upgrade_leaves_unsupported_build_unpatched(monkeypatch, tmp_path):
-    import blitz_cli.cli as cli_mod
-
-    paths = _upgrade_paths(tmp_path)
-    _mock_upgrade_platform(monkeypatch, cli_mod, paths)
-    versions = iter([BlitzVersion.parse("3.0.35"), BlitzVersion.parse("3.0.37")])
-    monkeypatch.setattr(cli_mod, "_read_installed_version", lambda _p: next(versions))
-    monkeypatch.setattr(cli_mod, "get_update_info", lambda _i: _update_info())
-    monkeypatch.setattr(cli_mod, "download_installer", lambda *_a: tmp_path / "Blitz-3.0.37.exe")
-    monkeypatch.setattr(cli_mod, "_snapshot_before_update", lambda *_a: None)
-    monkeypatch.setattr(cli_mod, "_install_from_installer", lambda *_a, **_k: None)
-    monkeypatch.setattr(cli_mod, "is_version_supported", lambda *_a: False)
-    monkeypatch.setattr(
-        cli_mod, "run_patch_on_installed", lambda *_a: pytest.fail("must not patch")
-    )
-    restored = []
-    monkeypatch.setattr(cli_mod, "_ensure_normal_install", lambda p: restored.append(p) or True)
-
-    assert run_upgrade(BlitzCLIConfig(), None) == 0
-    assert restored == [paths]
-
-
-def test_run_upgrade_force_attempts_patch_on_unsupported_build(monkeypatch, tmp_path):
+def test_run_upgrade_attempts_patch_on_unverified_build(monkeypatch, tmp_path):
     import blitz_cli.cli as cli_mod
 
     paths = _upgrade_paths(tmp_path)
@@ -832,8 +824,7 @@ def test_run_upgrade_force_attempts_patch_on_unsupported_build(monkeypatch, tmp_
         lambda *_a, **_k: patched.append(True) or 0,
     )
 
-    config = BlitzCLIConfig(force=True)
-    assert run_upgrade(config, None) == 0
+    assert run_upgrade(BlitzCLIConfig(), None) == 0
     assert patched == [True]
 
 
