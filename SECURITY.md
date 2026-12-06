@@ -3,7 +3,7 @@
 ## Supported versions
 
 Security fixes are provided for the latest release line. At the time of
-writing that is **2.4.x**.
+writing that is **2.5.x**.
 
 ## Reporting a vulnerability
 
@@ -24,10 +24,20 @@ its servers, payment systems, or account enforcement are out of scope and
 should go to Blitz. In scope are issues in this repository, including:
 
 - download or update verification bypasses
+- in-app update bridge or trusted-click bypasses
 - path traversal or unsafe archive/ASAR handling
 - backup, rollback, or restore integrity failures
 - privilege or process-handling bugs in the installers
 - release or CI supply-chain weaknesses
+
+## In-app updates
+
+The update badge runs in an isolated Electron world. Its bridge to the main
+process uses a fresh random token per load and only accepts real user clicks,
+so page scripts cannot forge an update request. **Update now** downloads the
+installer for the exact release advertised by the patch manifest, verifies it
+against that release's `SHA256SUMS.txt`, and fails closed on any mismatch. It
+never enables Blitz's auto-updater.
 
 ## Verifying releases
 

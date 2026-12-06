@@ -81,7 +81,8 @@ def test_update_badge_has_manual_check_bridge():
     renderer = RENDERER_SOURCE.read_text(encoding="utf-8")
     main = MAIN_SOURCE.read_text(encoding="utf-8")
     assert "blitz-unlock:check" in renderer
-    assert '"blitz-unlock:check"' in main
+    assert '"blitz-unlock:check:"' in main
+    assert "BRIDGE_TOKEN" in main
     assert "console-message" in main
     assert "check(true)" in main
 
@@ -121,11 +122,73 @@ def test_update_badge_patch_applies_and_is_valid_js(tmp_path):
     assert result.returncode == 0, result.stderr
 
 
-def test_update_badge_offers_safe_upgrade_command():
+def test_update_badge_offers_one_click_installer():
     renderer = RENDERER_SOURCE.read_text(encoding="utf-8")
-    assert 'UPGRADE_COMMAND = "blitz upgrade"' in renderer
-    assert 'REPATCH_COMMAND = "blitz patch"' in renderer
-    assert "blitz patch --force" not in renderer
+    main = MAIN_SOURCE.read_text(encoding="utf-8")
+    assert "blitz-unlock:run-installer" in renderer
+    assert '"blitz-unlock:run-installer:"' in main
+    assert "startInstaller" in main
+    assert "Update now" in renderer
+    assert "SHA256SUMS.txt" in main
+    assert "checksum mismatch" in main
+    assert "RELEASE_DOWNLOAD_BASE" in main
+    assert "releases/download/v" in main
+    # The renderer only sends a fixed signal; main downloads and verifies the
+    # official installer itself.
+    assert 'REPATCH_COMMAND = "blitz patch"' not in renderer
+    assert 'UPGRADE_COMMAND = "blitz upgrade"' not in renderer
+
+
+def test_update_badge_installs_only_the_manifest_release_after_verification():
+    main = MAIN_SOURCE.read_text(encoding="utf-8")
+
+    # The installer comes from the exact version advertised by the manifest,
+    # not from /releases/latest, so a manifest update cannot silently run an
+    # older or newer release.
+    assert "RELEASE_DOWNLOAD_BASE + releaseVersion" in main
+    assert "releaseBase + INSTALLER_NAME" in main
+    assert 'releaseBase + "SHA256SUMS.txt"' in main
+    assert "TRUSTED_DOWNLOAD_HOSTS" in main
+
+    # Nothing is written or executed until the installer matches its release
+    # checksum. The verification happens before openInstaller().
+    verify_at = main.index("sha256(installer) !== expected")
+    open_at = main.index("return openInstaller(scriptPath)")
+    assert verify_at < open_at
+    assert 'throw new Error("checksum mismatch")' in main
+    assert "Could not start the update" in main
+
+
+def test_update_badge_action_is_isolated_and_requires_a_real_click():
+    renderer = RENDERER_SOURCE.read_text(encoding="utf-8")
+    main = MAIN_SOURCE.read_text(encoding="utf-8")
+
+    # The badge runs in its own world with a per-load token, so page scripts
+    # cannot read the token or replay the update signal.
+    assert "executeJavaScriptInIsolatedWorld" in main
+    assert "ISOLATED_WORLD_ID" in main
+    assert "BRIDGE_TOKEN" in main
+    assert "window.__blitzUnlockBridgeToken" in main
+    assert "signalMain(INSTALLER_SIGNAL)" in renderer
+    assert "console.info(INSTALLER_SIGNAL)" not in renderer
+
+    # Synthetic clicks from page scripts are not user gestures.
+    assert "event.isTrusted" in renderer
+    assert "browserView.webContents.executeJavaScript(" not in main
+
+
+def test_update_badge_sources_are_valid_javascript():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required to syntax-check the badge sources")
+    for path in (RENDERER_SOURCE, MAIN_SOURCE):
+        result = subprocess.run(
+            [node, "--check", str(path)],
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+        )
+        assert result.returncode == 0, f"{path.name}: {result.stderr}"
 
 
 def test_update_badge_sources_are_present():

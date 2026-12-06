@@ -9,11 +9,13 @@
       "https://github.com/achrafguemati/blitz-unlock/releases/latest";
     var DOWNLOAD_URL = "https://blitz.gg/download";
     var BANNER_KEY = "$blitz:unlock:banner-dismissed";
-    var REPATCH_COMMAND = "blitz patch";
-    var UPGRADE_COMMAND = "blitz upgrade";
-    // Main listens for this console message and refreshes immediately.
-    // The renderer itself never performs network requests.
+    // Main listens for these tokenised console messages from the isolated
+    // badge world. The renderer itself never performs network requests and
+    // never runs commands.
     var CHECK_SIGNAL = "blitz-unlock:check";
+    var INSTALLER_SIGNAL = "blitz-unlock:run-installer";
+    var DEFAULT_ACTION_MESSAGE =
+      "Downloads the official, checksum-verified installer and runs it in a terminal window. Blitz will close and reopen.";
 
     var TONES = {
       ok: {
@@ -47,6 +49,11 @@
     };
 
     var state = window.__blitzUnlockUpdate || null;
+    var action = {
+      busy: !!(state && state.installing),
+      message: state && state.installing ? "The installer is running in a terminal window." : "",
+      color: "#8d96a8",
+    };
     var ui = {
       icon: null,
       dot: null,
@@ -59,6 +66,8 @@
       bannerClose: null,
       panel: null,
       panelBody: null,
+      actionButton: null,
+      actionStatus: null,
       lastFocus: null,
     };
 
@@ -123,9 +132,10 @@
         return {
           key: "checking",
           tone: "muted",
-          label: "Checking patch status",
+          label: "Checking for updates",
           detail: "Looking for Blitz and patch updates...",
           banner: false,
+          action: null,
         };
       }
 
@@ -147,9 +157,10 @@
         return {
           key: "unknown",
           tone: "muted",
-          label: "Patch status unknown",
-          detail: "Blitz version could not be read.",
+          label: "Status unavailable",
+          detail: "Blitz version could not be read. Blitz still works normally.",
           banner: false,
+          action: null,
         };
       }
 
@@ -157,11 +168,12 @@
         return {
           key: "unknown",
           tone: "muted",
-          label: "Patch status unknown",
+          label: "Couldn't check for updates",
           detail: supported.length
-            ? "The Blitz version feed is unreachable."
-            : "The patch manifest is unreachable.",
+            ? "The Blitz version feed is unreachable. No files were changed."
+            : "The patch manifest is unreachable. No files were changed.",
           banner: false,
+          action: null,
         };
       }
 
@@ -170,14 +182,15 @@
         return {
           key: "unsupported:" + installed,
           tone: "bad",
-          label: "Blitz " + installed + " not supported",
+          label: "Blitz " + installed + " isn't supported yet",
           detail:
             "Patching is blocked on this build. Blitz runs normally without patches.",
           banner: true,
+          action: null,
           hint:
             "Stay on Blitz " +
             installed +
-            ". When a blitz-unlock release supports it, this badge updates and you can repatch.",
+            ". When a blitz-unlock release supports it, this badge will offer a one-click update.",
         };
       }
 
@@ -187,40 +200,36 @@
           return {
             key: "blitz-ready:" + latest,
             tone: "warn",
-            label: "Blitz " + latest + " available",
+            label: "Blitz " + latest + " is ready",
             detail:
-              "Patch " + pv + " supports this build. Update Blitz, then repatch.",
-            banner: true,
-            hint:
-              "Blitz auto-update is disabled. Run " +
-              UPGRADE_COMMAND +
-              " below: it installs Blitz " +
+              "Update now to install Blitz " +
               latest +
-              ", then repatches. If patching fails, Blitz stays on the new build and runs normally without patches.",
+              " and reapply the patches. Blitz will restart automatically.",
+            banner: true,
+            action: "installer",
+            hint:
+              "Blitz auto-update is disabled. The one-click update installs Blitz " +
+              latest +
+              " and reapplies the patch. If patching fails, Blitz stays on the new build and runs normally without patches.",
           };
         }
         return {
           key: "blitz-wait:" + latest,
           tone: "bad",
-          label: "Blitz " + latest + " - patch pending",
+          label: "Blitz " + latest + " needs a patch",
           detail:
-            "Blitz " +
-            latest +
-            " is not verified yet. Patching it is blocked; stay on " +
+            "This build isn't supported yet. Stay on Blitz " +
             installed +
-            ".",
+            " to keep patches.",
           banner: true,
-          butBannerTone: "bad",
+          bannerTone: "bad",
+          action: null,
           hint:
-            "Blitz " +
+            "No patch supports Blitz " +
             latest +
-            " is newer than the patch supports. Stay on Blitz " +
+            " yet. Keep using Blitz " +
             installed +
-            " for patches, or run " +
-            UPGRADE_COMMAND +
-            " to install " +
-            latest +
-            " unpatched. A patch update will appear here when it is ready.",
+            " with patches, or update Blitz without patches. This badge will offer a one-click update when a patch is ready.",
         };
       }
 
@@ -229,28 +238,26 @@
         return {
           key: "patch:" + patchLatest,
           tone: "warn",
-          label: "Patch " + patchLatest + " available",
+          label: "Patch " + patchLatest + " is ready",
           detail:
-            "A newer blitz-unlock release is available. Repatch to update.",
+            "Update now to install the latest official release. Blitz will close and reopen automatically.",
           banner: true,
+          action: "installer",
           hint:
-            "blitz-unlock " +
-            patchLatest +
-            " is available (installed patch: " +
-            pv +
-            "). Run the repatch command below to apply it.",
+            "The installer updates blitz-unlock and Blitz when needed, then reapplies the patches when supported. Your account and settings are not changed.",
         };
       }
 
       return {
         key: "ok",
         tone: "ok",
-        label: "Patch up to date",
+        label: "You're up to date",
         detail:
-          "Patch " + pv + " supports Blitz " + installed + ". You're up to date.",
+          "Patch " + pv + " supports Blitz " + installed + ".",
         banner: false,
+        action: null,
         hint:
-          "You're on the latest supported build. The indicator turns orange when a new Blitz build or patch release is available.",
+          "You're on the latest supported build. This badge checks again automatically and will offer a one-click update when one is ready.",
       };
     }
 
@@ -279,6 +286,7 @@
         "#blitz-unlock-banner .bu-close:hover{background:#222936 !important;color:#dfe4ee !important}",
         "#blitz-unlock-panel button:hover{filter:brightness(1.1)}",
         "#blitz-unlock-panel button:focus-visible{outline:2px solid #6f9dff;outline-offset:2px}",
+        "#blitz-unlock-panel .bu-primary:disabled{opacity:.65;cursor:default;filter:none}",
         "#blitz-unlock-panel .bu-check{text-decoration:underline;text-underline-offset:2px}",
         "#blitz-unlock-panel .bu-check:hover{color:#a9c4ff !important;filter:none}",
         "#blitz-unlock-panel .bu-check:disabled{color:#6f788a !important;cursor:default;text-decoration:none;filter:none}",
@@ -451,7 +459,7 @@
         return;
       }
 
-      var bannerTone = TONES[info.butBannerTone || info.tone] || tone;
+      var bannerTone = TONES[info.bannerTone || info.tone] || tone;
       ui.banner.style.display = "flex";
       ui.banner.style.borderTopColor = bannerTone.border;
       ui.banner.style.borderBottomColor = bannerTone.border;
@@ -459,52 +467,53 @@
       ui.bannerTitle.style.color = bannerTone.title;
       ui.bannerTitle.textContent = info.label;
       ui.bannerDetail.textContent = info.detail;
-      if (ui.panel) renderPanel();
     }
 
-    function copyText(text, button) {
-      var done = function () {
-        if (!button) return;
-        var old = button.textContent;
-        button.textContent = "Copied";
-        button.style.background = "#1f8a55";
-        button.style.borderColor = "#1f8a55";
-        setTimeout(function () {
-          button.textContent = old;
-          button.style.background = "#2f6fed";
-          button.style.borderColor = "#2f6fed";
-        }, 1400);
-      };
-
-      function fallback() {
-        try {
-          var ta = document.createElement("textarea");
-          ta.value = text;
-          ta.setAttribute("readonly", "");
-          ta.style.cssText = "position:fixed;left:-9999px;top:0;";
-          document.body.appendChild(ta);
-          ta.select();
-          document.execCommand("copy");
-          ta.remove();
-          done();
-        } catch (e) {}
-      }
-
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(done).catch(fallback);
-      } else {
-        fallback();
-      }
+    function signalMain(name) {
+      var token = window.__blitzUnlockBridgeToken;
+      if (!token) return;
+      try {
+        console.info(name + ":" + token);
+      } catch (e) {}
     }
+
+    function setActionStatus(message, color) {
+      action.message = message || "";
+      action.color = color || "#8d96a8";
+      if (!ui.actionStatus) return;
+      ui.actionStatus.textContent = action.message;
+      ui.actionStatus.style.color = action.color;
+    }
+
+    function startInstaller(button) {
+      if (!button || button.disabled || action.busy) return;
+      action.busy = true;
+      button.disabled = true;
+      button.textContent = "Updating...";
+      setActionStatus("Downloading the verified installer...", "#8d96a8");
+      signalMain(INSTALLER_SIGNAL);
+    }
+
+    window.addEventListener("blitz-unlock:action-result", function (evt) {
+      var detail = (evt && evt.detail) || {};
+      var ok = !!detail.ok;
+      action.busy = ok;
+      if (ui.actionButton) {
+        ui.actionButton.disabled = ok;
+        ui.actionButton.textContent = ok ? "Updating..." : "Update now";
+      }
+      setActionStatus(
+        detail.message ||
+          (ok ? "The installer is starting..." : "The update could not start."),
+        ok ? "#8d96a8" : "#ff8a8a"
+      );
+    });
 
     function openExternal(value, fallback) {
       var url = safeUrl(value, fallback);
       try {
-        var opened = window.open(url, "_blank", "noopener");
-        if (!opened) location.href = url;
-      } catch (e) {
-        location.href = url;
-      }
+        window.open(url, "_blank", "noopener,noreferrer");
+      } catch (e) {}
     }
 
     function closePanel() {
@@ -512,6 +521,8 @@
       ui.panel.remove();
       ui.panel = null;
       ui.panelBody = null;
+      ui.actionButton = null;
+      ui.actionStatus = null;
       document.removeEventListener("keydown", onPanelKey);
       if (ui.lastFocus && ui.lastFocus.focus) {
         try {
@@ -604,15 +615,12 @@
       checkBtn.className = "bu-check";
       checkBtn.setAttribute("aria-label", "Check for Blitz and patch updates now");
       if (state && state.checking) checkBtn.disabled = true;
-      checkBtn.addEventListener("click", function () {
+      checkBtn.addEventListener("click", function (event) {
+        if (!event || !event.isTrusted) return;
         if (checkBtn.disabled) return;
         checkBtn.disabled = true;
         checkBtn.textContent = "Checking...";
-        try {
-          // Console messages are the renderer-to-main bridge; the main
-          // process listens for this exact string.
-          console.info(CHECK_SIGNAL);
-        } catch (e) {}
+        signalMain(CHECK_SIGNAL);
         setTimeout(function () {
           if (!checkBtn.isConnected) return;
           checkBtn.disabled = false;
@@ -700,66 +708,66 @@
         )
       );
 
-      var isBlitzUpdate =
-        info.key.indexOf("blitz-ready:") === 0 ||
-        info.key.indexOf("blitz-wait:") === 0;
-      var commandText = isBlitzUpdate ? UPGRADE_COMMAND : REPATCH_COMMAND;
-      var command = make(
-        "div",
-        "margin-top:10px;padding:10px 12px;border-radius:8px;background:#0a0c10;border:1px solid #232833;font:600 12px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;color:#cfe3ff;overflow:auto;white-space:nowrap;",
-        commandText
-      );
-      body.appendChild(command);
-
       var actions = make(
         "div",
         "display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;"
       );
-      var copyBtn = make(
-        "button",
-        "flex:1 1 150px;height:34px;border-radius:8px;border:1px solid #2f6fed;background:#2f6fed;color:#fff;font:600 12px Inter,system-ui,sans-serif;cursor:pointer;",
-        isBlitzUpdate ? "Copy safe update command" : "Copy repatch command"
-      );
-      copyBtn.type = "button";
-      copyBtn.addEventListener("click", function () {
-        copyText(commandText, copyBtn);
-      });
-      actions.appendChild(copyBtn);
 
-      if (info.key.indexOf("blitz-ready:") === 0) {
-        var nextBlitz = normalize(state && state.latestBlitz);
-        var downloadBtn = make(
+      if (info.action === "installer") {
+        var updateBtn = make(
           "button",
-          "flex:1 1 120px;height:34px;border-radius:8px;border:1px solid #2a303c;background:#1a1f28;color:#dfe4ee;font:600 12px Inter,system-ui,sans-serif;cursor:pointer;",
-          nextBlitz ? "Download Blitz " + nextBlitz : "Download Blitz"
+          "flex:1 1 180px;height:36px;border-radius:8px;border:1px solid #2f6fed;background:#2f6fed;color:#fff;font:700 12px Inter,system-ui,sans-serif;cursor:pointer;",
+          action.busy ? "Updating..." : "Update now"
         );
-        downloadBtn.type = "button";
-        downloadBtn.title = "Opens blitz.gg/download in your browser";
-        downloadBtn.addEventListener("click", function () {
-          openExternal(state && state.downloadUrl, DOWNLOAD_URL);
+        updateBtn.type = "button";
+        updateBtn.className = "bu-primary";
+        updateBtn.disabled = action.busy;
+        updateBtn.setAttribute(
+          "aria-label",
+          "Download the official installer and update Blitz now"
+        );
+        updateBtn.addEventListener("click", function (event) {
+          if (!event || !event.isTrusted) return;
+          startInstaller(updateBtn);
         });
-        actions.appendChild(downloadBtn);
+        actions.appendChild(updateBtn);
+        ui.actionButton = updateBtn;
       }
 
       var ghBtn = make(
         "button",
-        "flex:1 1 100px;height:34px;border-radius:8px;border:1px solid #2a303c;background:#1a1f28;color:#dfe4ee;font:600 12px Inter,system-ui,sans-serif;cursor:pointer;",
-        "Releases"
+        "flex:1 1 130px;height:36px;border-radius:8px;border:1px solid #2a303c;background:#1a1f28;color:#dfe4ee;font:600 12px Inter,system-ui,sans-serif;cursor:pointer;",
+        "Release notes"
       );
       ghBtn.type = "button";
-      ghBtn.addEventListener("click", function () {
+      ghBtn.addEventListener("click", function (event) {
+        if (!event || !event.isTrusted) return;
         openExternal(state && state.releaseUrl, REPO_RELEASE_URL);
       });
       actions.appendChild(ghBtn);
       body.appendChild(actions);
 
-      body.appendChild(
-        make(
+      if (info.action === "installer") {
+        ui.actionStatus = make(
           "div",
-          "margin-top:12px;color:#6f788a;font-size:11px;",
-          "Download buttons only open the official page in your browser; nothing is downloaded or installed automatically. Blitz auto-update stays disabled."
-        )
-      );
+          "margin-top:9px;color:" +
+            (action.color || "#8d96a8") +
+            ";font-size:11px;line-height:1.45;",
+          action.message || DEFAULT_ACTION_MESSAGE
+        );
+        ui.actionStatus.setAttribute("aria-live", "polite");
+        body.appendChild(ui.actionStatus);
+      }
+
+      if (info.action === "installer") {
+        body.appendChild(
+          make(
+            "div",
+            "margin-top:12px;color:#6f788a;font-size:11px;",
+            "Update now downloads the official installer, verifies its SHA-256 checksum, then runs it. Blitz auto-update stays disabled."
+          )
+        );
+      }
       body.appendChild(
         make(
           "div",
@@ -812,6 +820,13 @@
       window.addEventListener("blitz-unlock:update", function (evt) {
         state =
           (evt && evt.detail) || window.__blitzUnlockUpdate || state || null;
+        if (state && state.installing) {
+          action.busy = true;
+          if (!action.message) {
+            action.message =
+              "The installer is running in a terminal window. Blitz will restart when it finishes.";
+          }
+        }
         if (ui.panel) renderPanel();
         else render();
       });

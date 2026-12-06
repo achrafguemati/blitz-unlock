@@ -234,8 +234,8 @@ keep the Premium/privacy patches only when they apply cleanly.
 
 With the `update-badge` patch enabled, Blitz shows a small shield button at the
 right edge of the navigation bar and a one-line banner when action is needed.
-It never enables Blitz's auto-updater and never downloads or installs anything
-by itself.
+It never enables Blitz's auto-updater. It only downloads an installer or
+changes Blitz after you press **Update now**.
 
 The indicator compares three values:
 
@@ -246,34 +246,46 @@ The indicator compares three values:
 | State | Indicator | Meaning |
 |-------|-----------|---------|
 | Up to date | green dot | The running Blitz build is supported and no newer build is published. |
-| Blitz update ready | orange banner | A newer Blitz build is out **and** the installed patch supports it. Update Blitz, then repatch. |
+| Blitz update ready | orange banner | A newer Blitz build is out **and** the patch supports it. **Update now** installs it and reapplies the patches. |
 | Blitz update, patch pending | red banner | A newer Blitz build exists, but this patch has not been verified against it yet. Stay on the current build. |
-| Patch update available | orange banner | A newer blitz-unlock release is published. Run `blitz patch` after updating the package. |
+| Patch update available | orange banner | A newer blitz-unlock release is published. **Update now** installs it and reapplies the patches. |
 | Unknown | grey dot | The manifest or feed could not be reached; the check retries automatically. |
 
 Click the shield (or **Details** in the banner) to see the installed and latest
 versions, whether the patch supports the latest build, a **Check now** button,
-and a copy button for the repatch command. Dismissing a banner only hides that
-event; a new version brings it back.
+and an **Update now** button when an update is ready. Dismissing a banner only
+hides that event; a new version brings it back.
+
+**What Update now does**
+
+1. Downloads `install.bat` (Windows) or `install.sh` (macOS/Linux) for the
+   exact release advertised by the patch manifest.
+2. Verifies the installer against that release's `SHA256SUMS.txt`. If the
+   release is unavailable or the checksum does not match, nothing runs.
+3. Opens a terminal window and runs the official installer. It updates
+   blitz-unlock, installs the latest Blitz build when needed, reapplies the
+   recommended patches, and checks that Blitz starts. If patching fails twice,
+   Blitz stays on the new build and runs normally without patches.
+4. Blitz closes and reopens automatically. The terminal shows progress and
+   errors; if you close it before it finishes, reopen Blitz and try again.
 
 If Blitz 3.0.37 is published, the panel reports it immediately:
 
-- **Patch supports 3.0.37:** an orange "Blitz 3.0.37 available" state and a
-  **Download Blitz 3.0.37** button. That button only opens the official
-  blitz.gg download page in your browser; nothing is downloaded, installed, or
-  repatched automatically. The panel also shows the `blitz upgrade` command:
-  it installs the new build and repatches it. If patching fails twice, the new
-  build stays installed and runs normally without patches.
-- **Patch does not support 3.0.37 yet:** a red "Blitz 3.0.37 - patch pending"
-  state with no download button. You can stay on the current build until a patch
+- **Patch supports 3.0.37:** an orange "Blitz 3.0.37 is ready" state and an
+  **Update now** button. It installs Blitz 3.0.37, reapplies the patches, and
+  restarts Blitz. If patching fails twice, the new build stays installed and
+  runs normally without patches.
+- **Patch does not support 3.0.37 yet:** a red "Blitz 3.0.37 needs a patch"
+  state with no update button. You can stay on the current build until a patch
   release lists 3.0.37 as supported, or run `blitz upgrade` to move to 3.0.37
   unpatched if you prefer the newer client.
 
 The check runs on launch, at most once every six hours while Blitz is open, and
 whenever you press **Check now**. It sends no account, machine, or usage data:
 one GET for the public manifest and one GET for Blitz's public version feed (the
-same feed the official updater reads). Disable the patch in `config.yaml` if you
-prefer no update checks at all.
+same feed the official updater reads). Pressing **Update now** also downloads
+the installer, checksum file, and release assets from GitHub. Disable the patch
+in `config.yaml` if you prefer no update checks at all.
 
 When a new Blitz build is verified, add it to `supported_versions` in
 `patch-manifest.json`, set `latest_blitz_version`, and commit. Bump the package
@@ -388,7 +400,7 @@ blitz rollback --list
 
   ```bash
   sha256sum -c SHA256SUMS.txt
-  gh attestation verify blitz_unlock-2.4.1-py3-none-any.whl \
+  gh attestation verify blitz_unlock-2.5.0-py3-none-any.whl \
     --repo achrafguemati/blitz-unlock
   ```
 - Patch files are JSON schema-validated. Absolute paths and `..` traversal are

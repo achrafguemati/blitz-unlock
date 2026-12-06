@@ -35,3 +35,12 @@ def test_install_sh_prefers_the_verified_release_wheel():
     assert "SHA256SUMS.txt" in text
     assert "verify_release_zip" in text
     assert "install_from_source" in text
+
+
+def test_release_publishes_the_shell_installer_for_one_click_updates():
+    workflow = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+
+    # The in-app updater downloads install.sh from the latest release on
+    # macOS/Linux, so it must be a published, checksum-listed asset.
+    assert "cp install.bat install.sh release-assets/" in workflow
+    assert "sha256sum install.bat install.sh" in workflow

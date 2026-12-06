@@ -2,6 +2,27 @@
 
 All notable changes to blitz-unlock are documented in this file.
 
+## [2.5.0] — 2026-12-06
+
+### Added
+- One-click updates from the Blitz patch-status panel. When a patch or Blitz
+  update is ready, **Update now** downloads the official release installer,
+  verifies its SHA-256 checksum, and runs it in a terminal window. The
+  installer updates blitz-unlock and reapplies the patches; Blitz closes and
+  reopens automatically.
+- Release assets now include `install.sh` alongside `install.bat`, so the
+  in-app updater can verify and run the installer on macOS and Linux too.
+
+### Changed
+- Friendlier badge wording and clearer update states. The copy-command buttons
+  were replaced by a single action button and a **Release notes** link.
+
+### Security
+- The badge runs in an isolated Electron world, authenticates its bridge with a
+  per-load token, and only accepts real user clicks. **Update now** downloads
+  the installer for the exact advertised release, verifies it against that
+  release's `SHA256SUMS.txt`, and fails closed on any mismatch.
+
 ## [2.4.1] — 2026-12-06
 
 ### Fixed
