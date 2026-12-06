@@ -32,8 +32,9 @@ to the Blitz client files on your own machine and are fully reversible with
   you to reinstall Blitz.
 - Updates always install the latest Blitz build first and patch afterwards. The
   downloaded installer is verified against the size and SHA-512 digest in
-  Blitz's update feed. If the build is unsupported or patching fails twice,
-  Blitz is left running normally without patches instead of being broken.
+  Blitz's update feed. Every build is attempted, including versions released
+  after this patch version. If patching fails twice, Blitz is left running
+  normally without patches instead of being broken.
 - `--dry-run` never kills Blitz, downloads an installer, writes a backup, or
   changes a Blitz file.
 
@@ -144,8 +145,8 @@ Options:
 --quiet             Show warnings and errors only
 --no-backup         Skip creating a backup before patching
 --no-verify         Do not launch Blitz after patching (not recommended)
---force             Patch even if the Blitz version is not in the supported list
---strict-versions   Deprecated compatibility flag; strict rejection is the default
+--force             Accepted for compatibility; unverified builds are attempted anyway
+--strict-versions   Only patch Blitz versions verified in this release
 ```
 
 `--no-verify` is available on `patch` and `upgrade`. The default is to launch
@@ -215,23 +216,30 @@ the installers, release assets, or support.
 
 ## Supported Blitz versions
 
-Patches are authored against Blitz **3.0.35** (the current 3.0.x line) and are
-matched by exact source anchors. Patching is all-or-nothing: if any enabled
-patch cannot find its anchor, the run aborts **before** the live `app.asar` is
-replaced. Blitz keeps its normal, unpatched files.
+Patches are verified against Blitz **3.0.35** and are matched by exact source
+anchors. That version is the compatibility baseline, not a hard allowlist:
+`blitz patch`, `blitz upgrade`, and the Windows installer attempt the patches on
+every detected Blitz build, including versions released after this blitz-unlock
+version. Support is decided by the result, not by a version number.
 
-Run `blitz status` to check your installed version. Unsupported or unreadable
-versions are rejected by default before anything is changed. `--force` tries the
-patches anyway, but still aborts and rolls back on the first failed anchor.
-`--strict-versions` is accepted for compatibility; strict rejection is now the
-default.
+Patching is all-or-nothing. If any enabled patch cannot find its anchor, the
+result fails JavaScript validation, or the repacked build does not launch, the
+run aborts and restores the pristine files **before** leaving a broken app in
+place. Blitz keeps its normal, unpatched files and stays usable.
+
+Run `blitz status` to see whether the installed build is in the verified list.
+`blitz patch` warns when a build is untested, then tries anyway. If the patches
+do not apply, it reports that the build is not supported by this release and
+leaves Blitz unpatched. `--strict-versions` opts back into rejecting unverified
+builds before any file is touched. `--force` is accepted for compatibility but
+is no longer needed.
 
 `blitz upgrade` (and running `blitz` with no command) installs the latest
-published Blitz build even when it is not supported yet. It then tries to patch
-the new build twice. If both attempts fail — or the build is unsupported — the
+published Blitz build and tries to patch it twice. If both attempts fail, the
 new Blitz is left in its normal, unpatched state so it still launches. A patched
-install can therefore accept any Blitz update without getting stuck; you simply
-keep the Premium/privacy patches only when they apply cleanly.
+install can therefore accept any Blitz update without getting stuck; you keep
+the Premium/privacy patches when they apply cleanly and otherwise keep a working
+client.
 
 ## Update indicator
 
@@ -244,20 +252,20 @@ The indicator compares three values:
 
 - the running Blitz version (from the Electron app, not the page URL)
 - the latest Blitz version published in Blitz's public `latest.yml` feed
-- the versions listed as supported by the current [patch manifest](patch-manifest.json)
+- the versions listed as verified by the current [patch manifest](patch-manifest.json)
 
 | State | Indicator | Meaning |
 |-------|-----------|---------|
-| Up to date | green dot | The running Blitz build is supported and no newer build is published. |
-| Blitz update ready | orange banner | A newer Blitz build is out **and** the patch supports it. **Update now** installs it and reapplies the patches. |
-| Blitz update, patch pending | red banner | A newer Blitz build exists, but this patch has not been verified against it yet. Stay on the current build. |
+| Up to date | green dot | The running Blitz build is verified and no newer build is published. |
+| Blitz update ready | orange banner | A newer Blitz build is out and this patch was verified against it. **Update now** installs it and reapplies the patches. |
+| Blitz update, untested | orange banner | A newer Blitz build is out but has not been verified yet. **Update now** installs it and attempts the patches; if they fail, Blitz runs normally without patches. |
 | Patch update available | orange banner | A newer blitz-unlock release is published. **Update now** installs it and reapplies the patches. |
 | Unknown | grey dot | The manifest or feed could not be reached; the check retries automatically. |
 
 Click the shield (or **Details** in the banner) to see the installed and latest
-versions, whether the patch supports the latest build, a **Check now** button,
-and an **Update now** button when an update is ready. Dismissing a banner only
-hides that event; a new version brings it back.
+versions, whether each is verified, a **Check now** button, and an **Update now**
+button when an update is ready. Dismissing a banner only hides that event; a new
+version brings it back.
 
 **What Update now does**
 
@@ -274,14 +282,14 @@ hides that event; a new version brings it back.
 
 If Blitz 3.0.37 is published, the panel reports it immediately:
 
-- **Patch supports 3.0.37:** an orange "Blitz 3.0.37 is ready" state and an
-  **Update now** button. It installs Blitz 3.0.37, reapplies the patches, and
+- **Patch verified against 3.0.37:** an orange "Blitz 3.0.37 is ready" state and
+  an **Update now** button. It installs Blitz 3.0.37, reapplies the patches, and
   restarts Blitz. If patching fails twice, the new build stays installed and
   runs normally without patches.
-- **Patch does not support 3.0.37 yet:** a red "Blitz 3.0.37 needs a patch"
-  state with no update button. You can stay on the current build until a patch
-  release lists 3.0.37 as supported, or run `blitz upgrade` to move to 3.0.37
-  unpatched if you prefer the newer client.
+- **Patch not verified yet:** an orange "Blitz 3.0.37 is available (untested)"
+  state, still with an **Update now** button. It installs Blitz 3.0.37 and
+  attempts the patches. If they apply, Blitz restarts patched; if not, the
+  pristine files are restored and Blitz runs normally without patches.
 
 The check runs on launch, at most once every six hours while Blitz is open, and
 whenever you press **Check now**. It sends no account, machine, or usage data:
@@ -290,10 +298,12 @@ same feed the official updater reads). Pressing **Update now** also downloads
 the installer, checksum file, and release assets from GitHub. Disable the patch
 in `config.yaml` if you prefer no update checks at all.
 
-When a new Blitz build is verified, add it to `supported_versions` in
-`patch-manifest.json`, set `latest_blitz_version`, and commit. Bump the package
-version only when the patch code itself changes. Once the manifest is updated,
-the badge reports "update ready" on older builds instead of "patch pending".
+The `supported_versions` field in `patch-manifest.json` now lists builds that
+have been verified, not builds that are allowed. When a new Blitz build is
+tested, add it to `supported_versions`, set `latest_blitz_version`, and commit.
+Bump the package version when the patch code or behavior changes. Older builds
+see "update ready" once the new version is marked verified; unverified builds
+still see the update prompt and attempt the patches.
 
 ## Patches
 
@@ -344,10 +354,11 @@ can guarantee undetectability.
 Blitz's own auto-updater stays disabled because a new build can change the
 source anchors and the native verifier layout. Updates are explicit instead:
 run `blitz upgrade` (or provide an installer to `blitz patch <installer>`).
-The new build is installed first, then patched. Unsupported builds and failed
-anchors are handled safely — the pristine files are restored and Blitz runs
-normally without patches. The [update indicator](#update-indicator) tells you
-when a new build is available and whether this patch version supports it.
+The new build is installed first, then patched. Unverified builds, failed
+anchors, and failed launch checks are handled safely — the pristine files are
+restored and Blitz runs normally without patches. The
+[update indicator](#update-indicator) tells you when a new build is available
+and whether this patch version has verified it.
 
 ## Backup and rollback
 
@@ -432,7 +443,7 @@ that Blitz starts without patches.
 
   ```bash
   sha256sum -c SHA256SUMS.txt
-  gh attestation verify blitz_unlock-2.7.0-py3-none-any.whl \
+  gh attestation verify blitz_unlock-2.8.0-py3-none-any.whl \
     --repo achrafguemati/blitz-unlock
   ```
 - Patch files are JSON schema-validated. Absolute paths and `..` traversal are
@@ -493,10 +504,11 @@ that installed the package.
 - **Patched Blitz exits immediately** — the CLI should already have rolled
   back. Run `rollback` if it did not, then `verify` to confirm the unpatched
   build starts.
-- **"not supported by blitz-unlock"** — the installed Blitz build is newer than
-  the patch set. Update blitz-unlock, or run `upgrade` to accept the new Blitz
-  build unpatched. Use `--force` only after checking the patch anchors
-  yourself.
+- **"not supported by blitz-unlock"** — the patches were attempted on the
+  installed Blitz build and at least one anchor did not match. Blitz was
+  restored and is running unpatched. Update blitz-unlock to pick up new anchors,
+  or keep using this build without patches. `--force` no longer changes this;
+  only `--strict-versions` restores the old preflight rejection.
 - **Blitz not found** — set `BLITZ_CLI_BLITZ_DIR` to the folder containing
   `Blitz.exe`, then rerun `doctor`.
 - **`npx` or Node.js missing** — the installer should provision a private

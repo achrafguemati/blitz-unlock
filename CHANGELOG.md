@@ -2,6 +2,22 @@
 
 All notable changes to blitz-unlock are documented in this file.
 
+## [2.8.0] — 2026-12-06
+
+### Changed
+- `blitz patch`, `blitz upgrade`, and the Windows installer now attempt the
+  patches on every Blitz build instead of rejecting versions that are not in
+  the verified list. The result decides support: all patches must apply and
+  the patched app must launch. On failure, the pristine files are restored and
+  Blitz continues running normally without patches.
+- `--strict-versions` now opts back into the old preflight rejection for users
+  who only want builds verified with this release. `--force` is accepted for
+  compatibility but is no longer needed.
+- The update badge now offers **Update now** for unverified Blitz builds and
+  explains that patches will be attempted with automatic rollback on failure.
+  `supported_versions` in the manifest is presented as the verified baseline,
+  not as a hard allowlist.
+
 ## [2.7.1] — 2026-12-06
 
 ### Fixed

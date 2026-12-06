@@ -164,39 +164,25 @@
         };
       }
 
-      if (s.error === "offline" || !supported.length) {
+      if (s.error) {
         return {
           key: "unknown",
           tone: "muted",
           label: "Couldn't check for updates",
-          detail: supported.length
-            ? "The Blitz version feed is unreachable. No files were changed."
-            : "The patch manifest is unreachable. No files were changed.",
+          detail:
+            s.error === "offline"
+              ? "The Blitz version feed is unreachable. No files were changed."
+              : "The patch manifest is unreachable. No files were changed.",
           banner: false,
           action: null,
         };
       }
 
-      var installedOk = supported.indexOf(installed) >= 0;
-      if (!installedOk) {
-        return {
-          key: "unsupported:" + installed,
-          tone: "bad",
-          label: "Blitz " + installed + " isn't supported yet",
-          detail:
-            "Patching is blocked on this build. Blitz runs normally without patches.",
-          banner: true,
-          action: null,
-          hint:
-            "Stay on Blitz " +
-            installed +
-            ". When a blitz-unlock release supports it, this badge will offer a one-click update.",
-        };
-      }
+      var installedVerified = supported.indexOf(installed) >= 0;
 
       if (latest && cmp(latest, installed) > 0) {
-        var latestOk = supported.indexOf(latest) >= 0;
-        if (latestOk) {
+        var latestVerified = supported.indexOf(latest) >= 0;
+        if (latestVerified) {
           return {
             key: "blitz-ready:" + latest,
             tone: "warn",
@@ -205,7 +191,7 @@
               s.autoUpdate === false
                 ? "Blitz " +
                   latest +
-                  " is supported, but automatic updates are available on Windows only."
+                  " is verified, but automatic updates are available on Windows only."
                 : "Update now to install Blitz " +
                   latest +
                   " and reapply the patches. Blitz will restart automatically.",
@@ -216,26 +202,25 @@
                 ? "Open Release notes to install the update manually on this platform."
                 : "Blitz auto-update is disabled. The one-click update installs Blitz " +
                   latest +
-                  " and reapplies the patch. If patching fails, Blitz stays on the new build and runs normally without patches.",
+                  " and reapplies the patches. If patching fails, Blitz stays on the new build and runs normally without patches.",
           };
         }
         return {
-          key: "blitz-wait:" + latest,
-          tone: "bad",
-          label: "Blitz " + latest + " needs a patch",
+          key: "blitz-untested:" + latest,
+          tone: "warn",
+          label: "Blitz " + latest + " is available (untested)",
           detail:
-            "This build isn't supported yet. Stay on Blitz " +
-            installed +
-            " to keep patches.",
+            s.autoUpdate === false
+              ? "This build isn't verified yet. Automatic updates are available on Windows only."
+              : "This build isn't verified yet. Update now installs it and tries the patches; if they don't apply, Blitz runs normally without patches.",
           banner: true,
-          bannerTone: "bad",
-          action: null,
+          action: s.autoUpdate === false ? null : "installer",
           hint:
-            "No patch supports Blitz " +
-            latest +
-            " yet. Keep using Blitz " +
-            installed +
-            " with patches, or update Blitz without patches. This badge will offer a one-click update when a patch is ready.",
+            s.autoUpdate === false
+              ? "Open Release notes to install the update manually on this platform."
+              : "Blitz auto-update is disabled. The one-click update installs Blitz " +
+                latest +
+                " and attempts the patches. If any patch fails, Blitz is left on the new build and runs normally without patches. No files are left half-patched.",
         };
       }
 
@@ -254,7 +239,27 @@
           hint:
             s.autoUpdate === false
               ? "Open Release notes to download and install the release manually on this platform."
-              : "The installer updates blitz-unlock and Blitz when needed, then reapplies the patches when supported. Your account and settings are not changed.",
+              : "The installer updates blitz-unlock and Blitz when needed, then attempts the patches. If they don't apply, Blitz runs normally without patches. Your account and settings are not changed.",
+        };
+      }
+
+      if (!installedVerified) {
+        return {
+          key: "untested:" + installed,
+          tone: "warn",
+          label: "Blitz " + installed + " is untested",
+          detail:
+            "Patch " +
+            pv +
+            " was verified on " +
+            (supported.length ? supported.join(", ") : "another build") +
+            ", not this build. blitz-unlock still attempts the patches.",
+          banner: false,
+          action: null,
+          hint:
+            "This build was not verified with patch " +
+            pv +
+            ". blitz-unlock attempts the patches anyway; if any patch fails, the pristine files are restored and Blitz runs normally without patches. Run blitz status to confirm the current state.",
         };
       }
 
@@ -263,11 +268,11 @@
         tone: "ok",
         label: "You're up to date",
         detail:
-          "Patch " + pv + " supports Blitz " + installed + ".",
+          "Patch " + pv + " is verified for Blitz " + installed + ".",
         banner: false,
         action: null,
         hint:
-          "You're on the latest supported build. This badge checks again automatically and will offer a one-click update when one is ready.",
+          "You're on the latest verified build. This badge checks again automatically and will offer a one-click update when one is ready.",
       };
     }
 
@@ -681,18 +686,26 @@
       var supported = Array.isArray(state && state.supportedVersions)
         ? state.supportedVersions.map(normalize)
         : [];
-      var latestSupported =
-        latest !== "unknown" && supported.indexOf(latest) >= 0
-          ? "Yes"
-          : supported.length
-            ? "Not yet"
-            : "Unknown";
+      var installedVerified =
+        installed === "unknown"
+          ? "Unknown"
+          : supported.indexOf(installed) >= 0
+            ? "Yes"
+            : "No (attempted anyway)";
+      var latestVerified =
+        latest === "unknown"
+          ? "Unknown"
+          : supported.indexOf(latest) >= 0
+            ? "Yes"
+            : "No (will attempt)";
 
       var rows = [
         ["Installed Blitz", installed],
+        ["Installed Blitz verified", installedVerified],
         ["Latest Blitz", latest],
         ["Patch version", normalize(state && state.patchVersion) || "unknown"],
-        ["Supports latest Blitz", latestSupported],
+        ["Latest Blitz verified", latestVerified],
+        ["On patch failure", "Blitz runs unpatched"],
       ];
       var table = make(
         "div",
@@ -873,6 +886,9 @@
         return { state: state, status: statusInfo() };
       };
     }
+
+    // Small read-only hook for the renderer tests; it does not expose actions.
+    window.__blitzUnlockBadgeStatus = statusInfo;
 
     if (document.readyState === "loading") {
       document.addEventListener("DOMContentLoaded", boot, { once: true });

@@ -8,7 +8,8 @@ Safety properties enforced here:
   repacks to a sibling archive that is swapped into place atomically.
 * After patching, Blitz is launched to prove the build starts. A failed launch
   restores the pristine ASAR and native module and verifies the rollback.
-* Unsupported builds stay unpatched and usable unless ``--force`` is given.
+* Unverified builds are attempted; if patching fails, the pristine ASAR and
+  native module are restored and Blitz stays usable without patches.
 * A failed patch restores the pristine ASAR and native module before exiting.
 """
 
@@ -81,7 +82,8 @@ from .version import BlitzVersion, is_version_supported, read_blitz_version
 
 logger = get_logger()
 
-# Blitz versions known to be compatible with the included patches.
+# Blitz versions verified against the included patches. Other versions are
+# still attempted; failures are rolled back and Blitz stays unpatched.
 SUPPORTED_BLITZ_VERSIONS = ["3.0.35"]
 REPO = "achrafguemati/blitz-unlock"
 RELEASES_URL = f"https://github.com/{REPO}/releases/latest"
@@ -247,13 +249,13 @@ def _add_common_options(parser: argparse.ArgumentParser) -> None:
         "--force",
         action="store_true",
         default=argparse.SUPPRESS,
-        help="Try patching an unsupported Blitz version (still all-or-nothing)",
+        help="Accepted for compatibility; unverified builds are attempted by default",
     )
     parser.add_argument(
         "--strict-versions",
         action="store_true",
         default=argparse.SUPPRESS,
-        help="Deprecated compatibility flag; unsupported versions are rejected by default",
+        help="Only patch Blitz versions listed as verified in this release",
     )
 
 
@@ -668,15 +670,15 @@ def run_upgrade(
     *,
     verify_launch: bool = True,
 ) -> int:
-    """Install the latest Blitz, then patch it or leave it running normally.
+    """Install the latest Blitz, then attempt to patch it.
 
     This works from a patched or unpatched install. The installer always runs
-    before patching, so a new build is accepted even when its source anchors are
-    not supported yet. After installation, patching gets two attempts; if both
-    fail, the pristine files are restored and Blitz stays on the new build,
-    unpatched. A failed installer is retried once and then the previous files
-    are restored. Returns non-zero when an installed build cannot start even
-    after the pristine files are restored.
+    before patching, so a new build is accepted even when its source anchors
+    have not been verified yet. After installation, patching gets two attempts;
+    if both fail, the pristine files are restored and Blitz stays on the new
+    build, unpatched. A failed installer is retried once and then the previous
+    files are restored. Returns non-zero when an installed build cannot start
+    even after the pristine files are restored.
     """
     info = PlatformInfo.detect()
     paths = resolve_platform_paths(info)
@@ -784,16 +786,6 @@ def run_upgrade(
     else:
         logger.warning("Could not detect the installed Blitz version.")
 
-    if not is_version_supported(version, SUPPORTED_BLITZ_VERSIONS) and not config.force:
-        _ensure_normal_install(paths)
-        logger.warning(
-            "Blitz %s is installed. blitz-unlock %s does not support this build yet, "
-            "so no patches were applied. Blitz will run normally.",
-            version or "unknown",
-            __version__,
-        )
-        return 0
-
     try:
         result = run_patch_on_installed(
             config,
@@ -816,8 +808,10 @@ def run_upgrade(
             return 1
         logger.warning(
             "Blitz %s was updated, but the patches could not be applied. "
-            "Blitz will run normally without patches.",
+            "This build is not supported by blitz-unlock %s yet; Blitz will "
+            "run normally without patches.",
             version or "unknown",
+            __version__,
         )
         return 0
 
@@ -894,6 +888,12 @@ def run_patch_on_installed(
 ) -> int:
     """Core patching logic against an installed Blitz.
 
+    Every build is attempted, including versions newer than the verified list.
+    The result decides support: if any anchor fails, validation fails, or the
+    patched app does not launch, the pristine files are restored and Blitz is
+    left running normally without patches. ``--strict-versions`` opts back into
+    rejecting unverified builds before touching any file.
+
     Ordering matters for safety:
 
     1. Establish a pristine ``app.asar.orig`` (never a patched build).
@@ -914,24 +914,24 @@ def run_patch_on_installed(
     else:
         logger.warning("Could not detect Blitz version")
 
-    supported = is_version_supported(version, SUPPORTED_BLITZ_VERSIONS)
-    if not supported and not config.force:
+    verified = is_version_supported(version, SUPPORTED_BLITZ_VERSIONS)
+    if not verified and config.strict_versions:
         logger.error(
-            "Blitz %s is not supported by blitz-unlock %s (supported: %s).",
+            "Blitz %s is not in the verified list for blitz-unlock %s (%s).",
             version or "unknown",
             __version__,
             ", ".join(SUPPORTED_BLITZ_VERSIONS),
         )
         logger.error("No patch files were changed. Blitz will start normally without patches.")
         logger.error(
-            "Update blitz-unlock when this build is supported, or use --force "
-            "only after verifying the patch anchors yourself."
+            "Run without --strict-versions to attempt the patches anyway, or "
+            "update blitz-unlock when this build is verified."
         )
         return 1
-    if not supported:
+    if not verified:
         logger.warning(
-            "Blitz %s is not in the supported list (%s); trying anyway because "
-            "--force was given. Any failed patch aborts the whole run.",
+            "Blitz %s is not in the verified list (%s); attempting the patches "
+            "anyway. If any patch fails, Blitz is restored and left unpatched.",
             version or "unknown",
             ", ".join(SUPPORTED_BLITZ_VERSIONS),
         )
@@ -943,8 +943,11 @@ def run_patch_on_installed(
             "JavaScript, patch the native verifier, and repack app.asar atomically.",
             len(patches),
         )
-        if not supported:
-            logger.warning("[dry-run] This build is unsupported and would be rejected.")
+        if not verified:
+            logger.warning(
+                "[dry-run] This build is unverified; patches would be attempted "
+                "and rolled back if they fail."
+            )
         return 0
 
     # Kill running Blitz processes so files can be replaced.
@@ -1235,6 +1238,8 @@ def _collect_status(config: BlitzCLIConfig) -> Dict[str, Any]:
             "asar_exists": paths.asar.exists(),
             "version": str(version) if version else None,
             "version_error": version_error,
+            "verified": is_version_supported(version, SUPPORTED_BLITZ_VERSIONS),
+            # Kept for JSON compatibility; "verified" is the current name.
             "supported": is_version_supported(version, SUPPORTED_BLITZ_VERSIONS),
             "patched": _asar_has_patch_marker(paths.asar),
             "native": native_state,
@@ -1263,10 +1268,8 @@ def _print_status(data: Dict[str, Any]) -> None:
     print(f"Install dir: {blitz['app_dir']}")
     if blitz["asar_exists"]:
         print(f"Blitz version: {blitz['version'] or 'unknown'}")
-        print(
-            "Version support: "
-            + ("yes" if blitz["supported"] else "no (patches will not apply unless --force)")
-        )
+        verified = blitz.get("verified", blitz["supported"])
+        print("Version verified: " + ("yes" if verified else "no (patches are still attempted)"))
         if blitz["patched"] and blitz["native"] == "patched":
             print("Patches: applied")
         elif blitz["patched"]:
@@ -1362,14 +1365,14 @@ def run_doctor(
         )
         checks.append(
             _check_entry(
-                "Patch support",
-                "PASS" if blitz["supported"] else "WARN",
+                "Patch verification",
+                "PASS" if blitz["verified"] else "WARN",
                 (
-                    f"{blitz['version']} is supported"
-                    if blitz["supported"]
+                    f"{blitz['version']} is verified"
+                    if blitz["verified"]
                     else (
-                        f"{blitz['version'] or 'unknown'} is not in "
-                        f"{', '.join(SUPPORTED_BLITZ_VERSIONS)}"
+                        f"{blitz['version'] or 'unknown'} is untested; "
+                        "patches are still attempted"
                     )
                 ),
             )
