@@ -243,8 +243,9 @@ client.
 
 ## Update indicator
 
-With the `update-badge` patch enabled, Blitz shows a small shield button at the
-right edge of the navigation bar and a one-line banner when action is needed.
+With the `update-badge` patch enabled, Blitz shows a small shield button in the
+top bar, directly after the Blitz version label, and a one-line banner when
+action is needed.
 It never enables Blitz's auto-updater. It only downloads an installer or
 changes Blitz after you press **Update now**.
 
@@ -443,7 +444,7 @@ that Blitz starts without patches.
 
   ```bash
   sha256sum -c SHA256SUMS.txt
-  gh attestation verify blitz_unlock-2.8.1-py3-none-any.whl \
+  gh attestation verify blitz_unlock-2.8.2-py3-none-any.whl \
     --repo achrafguemati/blitz-unlock
   ```
 - Patch files are JSON schema-validated. Absolute paths and `..` traversal are

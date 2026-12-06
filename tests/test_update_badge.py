@@ -235,6 +235,23 @@ def test_update_badge_does_not_block_unverified_blitz_versions():
     assert "still attempts the patches" in renderer
 
 
+def test_update_badge_sits_in_header_after_version():
+    renderer = RENDERER_SOURCE.read_text(encoding="utf-8")
+
+    # Anchored to the real header layout, not a guessed corner offset.
+    assert 'document.querySelector(".app-version")' in renderer
+    assert 'document.querySelector(".blitz-logo")' in renderer
+    assert "iconLeft" in renderer
+    assert 'ui.icon.style.left = metrics.iconLeft + "px";' in renderer
+    assert 'ui.icon.style.right = "auto";' in renderer
+    assert 'right = "12px"' not in renderer
+
+    # Native top-bar button styling and a filled 18 px glyph.
+    assert "width:28px;height:28px;border-radius:8px" in renderer
+    assert "rgba(71,74,82,.5)" in renderer
+    assert "blitz-unlock-shield-mask" in renderer
+
+
 def test_update_badge_panel_keeps_user_copy_minimal():
     renderer = RENDERER_SOURCE.read_text(encoding="utf-8")
 

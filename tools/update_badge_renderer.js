@@ -293,8 +293,8 @@
       var style = document.createElement("style");
       style.id = "blitz-unlock-style";
       style.textContent = [
-        "#blitz-unlock-icon{-webkit-app-region:no-drag;transition:background .15s,border-color .15s,color .15s}",
-        "#blitz-unlock-icon:hover{background:rgba(255,255,255,.08) !important}",
+        "#blitz-unlock-icon{-webkit-app-region:no-drag;color:#898d94;transition:background .15s,color .15s}",
+        "#blitz-unlock-icon:hover{background:rgba(71,74,82,.5) !important;color:#ebeef0 !important}",
         "#blitz-unlock-icon:focus-visible{outline:2px solid #6f9dff;outline-offset:2px}",
         "#blitz-unlock-banner{-webkit-app-region:no-drag;animation:blitz-unlock-slide .22s ease-out}",
         "#blitz-unlock-banner .bu-action:hover{filter:brightness(1.12)}",
@@ -322,14 +322,38 @@
     }
 
     function anchorMetrics() {
+      var bannerTop = 81;
       var nav = document.querySelector("header.game-nav");
       if (nav) {
-        var r = nav.getBoundingClientRect();
-        if (r.width > 300 && r.height > 20) {
-          return { iconTop: Math.round(r.bottom - 35), bannerTop: Math.round(r.bottom) };
+        var nr = nav.getBoundingClientRect();
+        if (nr.width > 300 && nr.height > 20) bannerTop = Math.round(nr.bottom);
+      }
+
+      // Sit in the header, directly after the Blitz version label. Both the
+      // label and the first nav button are measured so the badge follows the
+      // real layout at any window width instead of using a guessed offset.
+      var version =
+        document.querySelector(".app-version") ||
+        document.querySelector(".blitz-logo");
+      if (version) {
+        var r = version.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) {
+          var left = Math.round(r.right + 8);
+          var first = document.querySelector(
+            ".nav-controls .app-btn, .nav-controls button"
+          );
+          if (first) {
+            var fr = first.getBoundingClientRect();
+            if (fr.width > 0) left = Math.min(left, Math.round(fr.left - 30));
+          }
+          return {
+            iconLeft: Math.max(8, left),
+            iconTop: Math.max(4, Math.round(r.top + (r.height - 28) / 2)),
+            bannerTop: bannerTop,
+          };
         }
       }
-      return { iconTop: 46, bannerTop: 81 };
+      return { iconLeft: 140, iconTop: 6, bannerTop: bannerTop };
     }
 
     function ensureUi() {
@@ -343,7 +367,7 @@
       if (!ui.icon) {
         var icon = make(
           "button",
-          "position:fixed;z-index:2147483000;width:28px;height:28px;border-radius:999px;padding:0;display:flex;align-items:center;justify-content:center;cursor:pointer;border:1px solid;background:rgba(19,23,31,.92);box-shadow:0 2px 10px rgba(0,0,0,.35);"
+          "position:fixed;z-index:2147483000;width:28px;height:28px;border-radius:8px;padding:0;display:flex;align-items:center;justify-content:center;cursor:pointer;border:0;background:transparent;box-shadow:none;"
         );
         icon.id = "blitz-unlock-icon";
         icon.type = "button";
@@ -354,22 +378,25 @@
           openPanel();
         });
 
+        // Solid 18 px glyph with the check knocked out, matching Blitz's own
+        // filled top-bar icons instead of a bordered floating circle.
         var shield = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-        shield.setAttribute("width", "14");
-        shield.setAttribute("height", "14");
-        shield.setAttribute("viewBox", "0 0 24 24");
+        shield.setAttribute("width", "18");
+        shield.setAttribute("height", "18");
+        shield.setAttribute("viewBox", "0 0 18 18");
         shield.setAttribute("fill", "none");
-        shield.setAttribute("stroke", "currentColor");
-        shield.setAttribute("stroke-width", "2.2");
-        shield.setAttribute("stroke-linecap", "round");
-        shield.setAttribute("stroke-linejoin", "round");
+        shield.setAttribute("aria-hidden", "true");
         shield.innerHTML =
-          '<path d="M12 2l8 4v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6z"></path><path d="M9 12l2 2 4-4"></path>';
+          '<mask id="blitz-unlock-shield-mask">' +
+          '<path d="M9 1.9 15.2 4.3v5.3c0 3.4-2.6 5.8-6.2 7.1-3.6-1.3-6.2-3.7-6.2-7.1V4.3L9 1.9Z" fill="#fff"/>' +
+          '<path d="M6.2 8.9l1.9 1.9 3.8-3.8" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>' +
+          "</mask>" +
+          '<rect width="18" height="18" fill="currentColor" fill-opacity=".8" mask="url(#blitz-unlock-shield-mask)"/>';
         icon.appendChild(shield);
 
         var dot = make(
           "span",
-          "position:absolute;top:-1px;right:-1px;width:9px;height:9px;border-radius:50%;border:2px solid #0d1016;"
+          "position:absolute;top:2px;right:2px;width:6px;height:6px;border-radius:50%;box-shadow:0 0 0 1.5px #15181e;"
         );
         icon.appendChild(dot);
 
@@ -442,8 +469,9 @@
       }
 
       var metrics = anchorMetrics();
+      ui.icon.style.left = metrics.iconLeft + "px";
       ui.icon.style.top = metrics.iconTop + "px";
-      ui.icon.style.right = "12px";
+      ui.icon.style.right = "auto";
       ui.banner.style.top = metrics.bannerTop + "px";
       return true;
     }
@@ -453,9 +481,8 @@
       var info = statusInfo();
       var tone = TONES[info.tone] || TONES.muted;
 
-      ui.icon.style.borderColor = tone.border;
-      ui.icon.style.color = tone.color;
-      ui.icon.style.background = "rgba(19,23,31,.92)";
+      // The glyph stays native grey (white on hover); the status dot carries
+      // the tone so the header never looks like a third-party overlay.
       ui.dot.style.background = tone.dot;
       ui.dot.className = info.key === "checking" ? "bu-pulse" : "";
       ui.icon.title = info.label + " - " + info.detail;
