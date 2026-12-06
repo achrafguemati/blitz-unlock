@@ -2,6 +2,15 @@
 
 All notable changes to blitz-unlock are documented in this file.
 
+## [2.8.2] — 2026-12-06
+
+### Changed
+- The update badge now sits in the top bar, directly after the Blitz version
+  label, instead of floating at the right edge of the navigation bar.
+- The badge icon is a filled 18 px shield that matches Blitz's own top-bar
+  icons. It is grey at rest, highlights on hover, and keeps the coloured status
+  dot. It re-measures the header on resize and stays clear of the nav controls.
+
 ## [2.8.1] — 2026-12-06
 
 ### Changed
