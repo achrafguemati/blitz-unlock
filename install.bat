@@ -717,10 +717,12 @@ exit /b 0
 
 REM Verify a file against a pinned SHA-256 before Python is available.
 REM %1 = file, %2 = expected lowercase hex digest.
+REM Use .NET directly: the hash cmdlet lives in a module that is not always
+REM available when this batch file is started from PowerShell 7.
 :VerifyFileHashPS
 set "BLITZ_HASH_FILE=%~1"
 set "BLITZ_HASH_EXPECTED=%~2"
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; try { $h=(Get-FileHash -Algorithm SHA256 -LiteralPath $env:BLITZ_HASH_FILE).Hash.ToLowerInvariant() } catch { exit 2 }; if (-not $h -or $h -ne $env:BLITZ_HASH_EXPECTED) { exit 1 }"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; try { $sha=[System.Security.Cryptography.SHA256]::Create(); $fs=[System.IO.File]::OpenRead($env:BLITZ_HASH_FILE); try { $bytes=$sha.ComputeHash($fs) } finally { $fs.Dispose(); $sha.Dispose() }; $h=[BitConverter]::ToString($bytes).Replace('-','').ToLowerInvariant() } catch { exit 2 }; if (-not $h -or $h -ne $env:BLITZ_HASH_EXPECTED) { exit 1 }"
 if errorlevel 1 (
     set "BLITZ_HASH_FILE="
     set "BLITZ_HASH_EXPECTED="

@@ -2,6 +2,17 @@
 
 All notable changes to blitz-unlock are documented in this file.
 
+## [2.7.1] — 2026-12-06
+
+### Fixed
+- Portable-runtime setup no longer depends on `Get-FileHash`. The installer
+  invokes Windows PowerShell, which can inherit a `PSModulePath` from
+  PowerShell 7 that hides the cmdlet; SHA-256 is now computed through .NET
+  directly. This restores automatic private Python/Node.js provisioning when
+  `install.bat` is launched from PowerShell 7 and is covered by the Windows CI
+  smoke job.
+- The PowerShell bootstrap now uses the same module-free SHA-256 check.
+
 ## [2.7.0] — 2026-12-06
 
 ### Added

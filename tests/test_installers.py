@@ -105,11 +105,24 @@ def test_ci_runs_the_windows_installer_smoke_test():
     assert "private Node.js was not installed" in workflow
 
 
+def test_installers_hash_without_powershell_modules():
+    # install.bat is routinely launched from PowerShell 7. The Windows
+    # PowerShell child process inherits PSModulePath from pwsh, so cmdlets such
+    # as Get-FileHash can be unavailable. Both installers must use .NET instead.
+    for text in (
+        INSTALL_BAT.read_text(encoding="ascii"),
+        INSTALL_PS1.read_text(encoding="utf-8-sig"),
+    ):
+        assert "[System.Security.Cryptography.SHA256]::Create()" in text
+        assert "[BitConverter]::ToString" in text
+        assert "Get-FileHash" not in text
+
+
 def test_install_ps1_verifies_the_release_installer():
     text = INSTALL_PS1.read_text(encoding="utf-8-sig")
 
     assert "SHA256SUMS.txt" in text
-    assert "Get-FileHash" in text
+    assert "System.Security.Cryptography.SHA256" in text
     assert "install.bat did not match its published SHA-256 checksum" in text
     assert "raw.githubusercontent.com/$repo/main/install.bat" not in text
     assert "sourceUrl" not in text

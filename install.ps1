@@ -59,7 +59,14 @@ if (-not $expected) {
     throw "The release checksum file does not list install.bat. Nothing was run."
 }
 
-$actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $destination).Hash.ToLowerInvariant()
+$sha = [System.Security.Cryptography.SHA256]::Create()
+$stream = [System.IO.File]::OpenRead($destination)
+try {
+    $actual = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace("-", "").ToLowerInvariant()
+} finally {
+    $stream.Dispose()
+    $sha.Dispose()
+}
 if ($actual -ne $expected) {
     Remove-Item -LiteralPath $destination, $sumsPath -Force -ErrorAction SilentlyContinue
     throw "install.bat did not match its published SHA-256 checksum. Nothing was run."
