@@ -720,7 +720,13 @@ REM %1 = file, %2 = expected lowercase hex digest.
 :VerifyFileHashPS
 set "BLITZ_HASH_FILE=%~1"
 set "BLITZ_HASH_EXPECTED=%~2"
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; try { $h=(Get-FileHash -Algorithm SHA256 -LiteralPath $env:BLITZ_HASH_FILE).Hash.ToLowerInvariant() } catch { exit 2 }; if (-not $h -or $h -ne $env:BLITZ_HASH_EXPECTED) { exit 1 }"
+echo [debug] hash file: %BLITZ_HASH_FILE%
+if exist "%BLITZ_HASH_FILE%" (
+    for %%F in ("%BLITZ_HASH_FILE%") do echo [debug] hash size: %%~zF
+) else (
+    echo [debug] hash file is missing
+)
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; try { Start-Sleep -Seconds 2; $h=(Get-FileHash -Algorithm SHA256 -LiteralPath $env:BLITZ_HASH_FILE).Hash.ToLowerInvariant() } catch { Write-Host ('HASH_ERROR=' + $_.Exception.Message); exit 2 }; Write-Host ('HASH_ACTUAL=' + $h); Write-Host ('HASH_EXPECTED=' + $env:BLITZ_HASH_EXPECTED); if (-not $h -or $h -ne $env:BLITZ_HASH_EXPECTED) { exit 1 }"
 if errorlevel 1 (
     set "BLITZ_HASH_FILE="
     set "BLITZ_HASH_EXPECTED="
