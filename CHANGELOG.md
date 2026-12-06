@@ -2,6 +2,13 @@
 
 All notable changes to blitz-unlock are documented in this file.
 
+## [2.8.1] — 2026-12-06
+
+### Changed
+- The patch-status panel is quieter: removed the "On patch failure" row and the
+  footer note about check frequency and telemetry. The status, version rows,
+  **Check now**, and **Update now** actions are unchanged.
+
 ## [2.8.0] — 2026-12-06
 
 ### Changed

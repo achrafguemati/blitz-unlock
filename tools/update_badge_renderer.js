@@ -705,7 +705,6 @@
         ["Latest Blitz", latest],
         ["Patch version", normalize(state && state.patchVersion) || "unknown"],
         ["Latest Blitz verified", latestVerified],
-        ["On patch failure", "Blitz runs unpatched"],
       ];
       var table = make(
         "div",
@@ -795,13 +794,6 @@
           )
         );
       }
-      body.appendChild(
-        make(
-          "div",
-          "margin-top:6px;color:#6f788a;font-size:11px;",
-          "Checks run on launch, at most every 6 hours, and whenever you choose Check now. They send no account, machine, or usage data."
-        )
-      );
 
       card.appendChild(head);
       card.appendChild(body);

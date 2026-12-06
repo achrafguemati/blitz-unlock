@@ -235,6 +235,15 @@ def test_update_badge_does_not_block_unverified_blitz_versions():
     assert "still attempts the patches" in renderer
 
 
+def test_update_badge_panel_keeps_user_copy_minimal():
+    renderer = RENDERER_SOURCE.read_text(encoding="utf-8")
+
+    assert "On patch failure" not in renderer
+    assert "Blitz runs unpatched" not in renderer
+    assert "Checks run on launch" not in renderer
+    assert "They send no account, machine, or usage data" not in renderer
+
+
 def _badge_state(**overrides):
     state = {
         "installed": "3.0.35",

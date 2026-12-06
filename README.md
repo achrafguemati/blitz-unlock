@@ -443,7 +443,7 @@ that Blitz starts without patches.
 
   ```bash
   sha256sum -c SHA256SUMS.txt
-  gh attestation verify blitz_unlock-2.8.0-py3-none-any.whl \
+  gh attestation verify blitz_unlock-2.8.1-py3-none-any.whl \
     --repo achrafguemati/blitz-unlock
   ```
 - Patch files are JSON schema-validated. Absolute paths and `..` traversal are
