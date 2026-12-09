@@ -33,10 +33,9 @@ DESCRIPTION = (
     "Add a non-intrusive patch-status indicator to the Blitz top navigation. "
     "The main process checks the public blitz-unlock manifest and Blitz's "
     "latest.yml feed, then pushes the result to a renderer badge. It shows "
-    "when a newer Blitz build has been verified with the patch, when a patch "
-    "update is available, and when a Blitz build is untested but patches will "
-    "still be attempted. It never enables Blitz auto-update and sends no "
-    "account or machine identifiers."
+    "when a newer Blitz build or patch release is available and when Blitz is "
+    "up to date. It never enables Blitz auto-update and sends no account or "
+    "machine identifiers."
 )
 
 

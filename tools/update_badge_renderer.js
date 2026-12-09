@@ -141,17 +141,6 @@
 
       var installed = normalize(s.installed);
       var latest = normalize(s.latestBlitz);
-      var supported = [];
-      var seen = {};
-      (Array.isArray(s.supportedVersions) ? s.supportedVersions : []).forEach(
-        function (v) {
-          var n = normalize(v);
-          if (semver(n) && !seen[n]) {
-            seen[n] = true;
-            supported.push(n);
-          }
-        }
-      );
 
       if (!installed) {
         return {
@@ -178,41 +167,15 @@
         };
       }
 
-      var installedVerified = supported.indexOf(installed) >= 0;
-
       if (latest && cmp(latest, installed) > 0) {
-        var latestVerified = supported.indexOf(latest) >= 0;
-        if (latestVerified) {
-          return {
-            key: "blitz-ready:" + latest,
-            tone: "warn",
-            label: "Blitz " + latest + " is ready",
-            detail:
-              s.autoUpdate === false
-                ? "Blitz " +
-                  latest +
-                  " is verified, but automatic updates are available on Windows only."
-                : "Update now to install Blitz " +
-                  latest +
-                  " and reapply the patches. Blitz will restart automatically.",
-            banner: true,
-            action: s.autoUpdate === false ? null : "installer",
-            hint:
-              s.autoUpdate === false
-                ? "Open Release notes to install the update manually on this platform."
-                : "Blitz auto-update is disabled. The one-click update installs Blitz " +
-                  latest +
-                  " and reapplies the patches. If patching fails, Blitz stays on the new build and runs normally without patches.",
-          };
-        }
         return {
-          key: "blitz-untested:" + latest,
+          key: "blitz:" + latest,
           tone: "warn",
-          label: "Blitz " + latest + " is available (untested)",
+          label: "Blitz " + latest + " is available",
           detail:
             s.autoUpdate === false
-              ? "This build isn't verified yet. Automatic updates are available on Windows only."
-              : "This build isn't verified yet. Update now installs it and tries the patches; if they don't apply, Blitz runs normally without patches.",
+              ? "Automatic updates are available on Windows only."
+              : "Update now to install it and reapply the patches. Blitz will restart automatically.",
           banner: true,
           action: s.autoUpdate === false ? null : "installer",
           hint:
@@ -220,7 +183,7 @@
               ? "Open Release notes to install the update manually on this platform."
               : "Blitz auto-update is disabled. The one-click update installs Blitz " +
                 latest +
-                " and attempts the patches. If any patch fails, Blitz is left on the new build and runs normally without patches. No files are left half-patched.",
+                " and reapplies the patches. Your account and settings are not changed.",
         };
       }
 
@@ -239,27 +202,7 @@
           hint:
             s.autoUpdate === false
               ? "Open Release notes to download and install the release manually on this platform."
-              : "The installer updates blitz-unlock and Blitz when needed, then attempts the patches. If they don't apply, Blitz runs normally without patches. Your account and settings are not changed.",
-        };
-      }
-
-      if (!installedVerified) {
-        return {
-          key: "untested:" + installed,
-          tone: "warn",
-          label: "Blitz " + installed + " is untested",
-          detail:
-            "Patch " +
-            pv +
-            " was verified on " +
-            (supported.length ? supported.join(", ") : "another build") +
-            ", not this build. blitz-unlock still attempts the patches.",
-          banner: false,
-          action: null,
-          hint:
-            "This build was not verified with patch " +
-            pv +
-            ". blitz-unlock attempts the patches anyway; if any patch fails, the pristine files are restored and Blitz runs normally without patches. Run blitz status to confirm the current state.",
+              : "The installer updates blitz-unlock and Blitz when needed, then reapplies the patches. Your account and settings are not changed.",
         };
       }
 
@@ -267,12 +210,11 @@
         key: "ok",
         tone: "ok",
         label: "You're up to date",
-        detail:
-          "Patch " + pv + " is verified for Blitz " + installed + ".",
+        detail: "Patch " + pv + " is active on Blitz " + installed + ".",
         banner: false,
         action: null,
         hint:
-          "You're on the latest verified build. This badge checks again automatically and will offer a one-click update when one is ready.",
+          "This badge checks again automatically and will offer an update when a new Blitz build or patch is available.",
       };
     }
 
@@ -710,28 +652,11 @@
 
       var installed = normalize(state && state.installed) || "unknown";
       var latest = normalize(state && state.latestBlitz) || "unknown";
-      var supported = Array.isArray(state && state.supportedVersions)
-        ? state.supportedVersions.map(normalize)
-        : [];
-      var installedVerified =
-        installed === "unknown"
-          ? "Unknown"
-          : supported.indexOf(installed) >= 0
-            ? "Yes"
-            : "No (attempted anyway)";
-      var latestVerified =
-        latest === "unknown"
-          ? "Unknown"
-          : supported.indexOf(latest) >= 0
-            ? "Yes"
-            : "No (will attempt)";
 
       var rows = [
         ["Installed Blitz", installed],
-        ["Installed Blitz verified", installedVerified],
         ["Latest Blitz", latest],
         ["Patch version", normalize(state && state.patchVersion) || "unknown"],
-        ["Latest Blitz verified", latestVerified],
       ];
       var table = make(
         "div",

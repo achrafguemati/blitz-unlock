@@ -249,24 +249,20 @@ action is needed.
 It never enables Blitz's auto-updater. It only downloads an installer or
 changes Blitz after you press **Update now**.
 
-The indicator compares three values:
-
-- the running Blitz version (from the Electron app, not the page URL)
-- the latest Blitz version published in Blitz's public `latest.yml` feed
-- the versions listed as verified by the current [patch manifest](patch-manifest.json)
+The indicator compares the running Blitz version (from the Electron app, not the
+page URL), the latest Blitz version published in Blitz's public `latest.yml`
+feed, and the latest blitz-unlock release.
 
 | State | Indicator | Meaning |
 |-------|-----------|---------|
-| Up to date | green dot | The running Blitz build is verified and no newer build is published. |
-| Blitz update ready | orange banner | A newer Blitz build is out and this patch was verified against it. **Update now** installs it and reapplies the patches. |
-| Blitz update, untested | orange banner | A newer Blitz build is out but has not been verified yet. **Update now** installs it and attempts the patches; if they fail, Blitz runs normally without patches. |
+| Up to date | green dot | No newer Blitz build or patch release is published. |
+| Blitz update available | orange banner | A newer Blitz build is out. **Update now** installs it and reapplies the patches. |
 | Patch update available | orange banner | A newer blitz-unlock release is published. **Update now** installs it and reapplies the patches. |
 | Unknown | grey dot | The manifest or feed could not be reached; the check retries automatically. |
 
 Click the shield (or **Details** in the banner) to see the installed and latest
-versions, whether each is verified, a **Check now** button, and an **Update now**
-button when an update is ready. Dismissing a banner only hides that event; a new
-version brings it back.
+versions, a **Check now** button, and an **Update now** button when an update is
+ready. Dismissing a banner only hides that event; a new version brings it back.
 
 **What Update now does**
 
@@ -281,16 +277,10 @@ version brings it back.
 4. Blitz closes and reopens automatically. The terminal shows progress and
    errors; if you close it before it finishes, reopen Blitz and try again.
 
-If Blitz 3.0.37 is published, the panel reports it immediately:
-
-- **Patch verified against 3.0.37:** an orange "Blitz 3.0.37 is ready" state and
-  an **Update now** button. It installs Blitz 3.0.37, reapplies the patches, and
-  restarts Blitz. If patching fails twice, the new build stays installed and
-  runs normally without patches.
-- **Patch not verified yet:** an orange "Blitz 3.0.37 is available (untested)"
-  state, still with an **Update now** button. It installs Blitz 3.0.37 and
-  attempts the patches. If they apply, Blitz restarts patched; if not, the
-  pristine files are restored and Blitz runs normally without patches.
+If Blitz 3.0.37 is published, the panel reports it immediately as an orange
+"Blitz 3.0.37 is available" state with an **Update now** button. It installs
+Blitz 3.0.37, reapplies the patches, and restarts Blitz. If patching fails, the
+pristine files are restored and Blitz runs normally without patches.
 
 The check runs on launch, at most once every six hours while Blitz is open, and
 whenever you press **Check now**. It sends no account, machine, or usage data:
@@ -299,12 +289,12 @@ same feed the official updater reads). Pressing **Update now** also downloads
 the installer, checksum file, and release assets from GitHub. Disable the patch
 in `config.yaml` if you prefer no update checks at all.
 
-The `supported_versions` field in `patch-manifest.json` now lists builds that
-have been verified, not builds that are allowed. When a new Blitz build is
+The `supported_versions` field in `patch-manifest.json` lists builds the CLI has
+verified for `--strict-versions`. The badge prompts for any newer Blitz build,
+whether or not that build is in the list, and the installer always tries the
+patches with the normal all-or-nothing fallback. When a new Blitz build is
 tested, add it to `supported_versions`, set `latest_blitz_version`, and commit.
-Bump the package version when the patch code or behavior changes. Older builds
-see "update ready" once the new version is marked verified; unverified builds
-still see the update prompt and attempt the patches.
+Bump the package version when the patch code or behavior changes.
 
 ## Patches
 
@@ -359,7 +349,7 @@ The new build is installed first, then patched. Unverified builds, failed
 anchors, and failed launch checks are handled safely — the pristine files are
 restored and Blitz runs normally without patches. The
 [update indicator](#update-indicator) tells you when a new build is available
-and whether this patch version has verified it.
+and can install and patch it for you.
 
 ## Backup and rollback
 

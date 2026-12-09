@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "blitz-unlock"
-version = "2.8.2"
+version = "2.8.3"
 description = "Customization and privacy tool for the Blitz desktop client — local feature, UI, and telemetry patches with verified updates and automatic rollback."
 readme = "README.md"
 requires-python = ">=3.10"
