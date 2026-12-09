@@ -270,12 +270,12 @@ ready. Dismissing a banner only hides that event; a new version brings it back.
    manifest.
 2. Verifies the installer against that release's `SHA256SUMS.txt`. If the
    release is unavailable or the checksum does not match, nothing runs.
-3. Opens a terminal window and runs the official installer. It updates
-   blitz-unlock, installs the latest Blitz build when needed, reapplies the
-   recommended patches, and checks that Blitz starts. If patching fails twice,
-   Blitz stays on the new build and runs normally without patches.
-4. Blitz closes and reopens automatically. The terminal shows progress and
-   errors; if you close it before it finishes, reopen Blitz and try again.
+3. Updates Blitz in the background. It updates blitz-unlock, installs the
+   latest Blitz build when needed, reapplies the recommended patches, and checks
+   that Blitz starts. If patching fails twice, Blitz stays on the new build and
+   runs normally without patches.
+4. Blitz closes and reopens automatically. If the update stops before
+   finishing, the badge says so; reopen Blitz and try again.
 
 If Blitz 3.0.37 is published, the panel reports it immediately as an orange
 "Blitz 3.0.37 is available" state with an **Update now** button. It installs

@@ -223,6 +223,15 @@ def test_update_badge_skips_reinstall_when_patch_is_current():
     assert "stopped before finishing" in main
 
 
+def test_update_badge_describes_background_updates():
+    renderer = RENDERER_SOURCE.read_text(encoding="utf-8")
+
+    assert "terminal window" not in renderer
+    assert "updates Blitz in the background" in renderer
+    assert "The update is running in the background." in renderer
+    assert "Blitz will restart when it finishes." in renderer
+
+
 def test_update_badge_panel_preserves_keyboard_focus_on_rerender():
     renderer = RENDERER_SOURCE.read_text(encoding="utf-8")
 

@@ -15,7 +15,7 @@
     var CHECK_SIGNAL = "blitz-unlock:check";
     var INSTALLER_SIGNAL = "blitz-unlock:run-installer";
     var DEFAULT_ACTION_MESSAGE =
-      "Downloads the official, checksum-verified installer and runs it in a terminal window. Blitz will close and reopen.";
+      "Downloads the official, checksum-verified installer and updates Blitz in the background. Blitz will close and reopen.";
 
     var TONES = {
       ok: {
@@ -51,7 +51,7 @@
     var state = window.__blitzUnlockUpdate || null;
     var action = {
       busy: !!(state && state.installing),
-      message: state && state.installing ? "The installer is running in a terminal window." : "",
+      message: state && state.installing ? "The update is running in the background." : "",
       color: "#8d96a8",
     };
     var ui = {
@@ -815,7 +815,7 @@
           action.busy = true;
           if (!action.message) {
             action.message =
-              "The installer is running in a terminal window. Blitz will restart when it finishes.";
+              "The update is running in the background. Blitz will restart when it finishes.";
           }
         }
         if (ui.panel) renderPanel();
