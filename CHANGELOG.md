@@ -2,6 +2,18 @@
 
 All notable changes to blitz-unlock are documented in this file.
 
+## [2.8.3] — 2026-12-09
+
+### Changed
+- The update badge no longer labels a newer Blitz build as untested or explains
+  patch-failure fallbacks. A newer build now shows a normal "Blitz X is
+  available" banner with **Update now**.
+- The patch-status panel lists only the installed Blitz version, latest Blitz
+  version, and patch version. The two verification rows and their "attempted
+  anyway" values are gone.
+- The up-to-date status now reads "Patch X is active on Blitz Y" instead of
+  claiming verification, so unlisted builds get the same clean state.
+
 ## [2.8.2] — 2026-12-06
 
 ### Changed

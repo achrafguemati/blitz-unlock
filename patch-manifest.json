@@ -1,11 +1,11 @@
 {
   "schema": 1,
-  "patch_version": "2.8.2",
+  "patch_version": "2.8.3",
   "latest_blitz_version": "3.0.35",
   "supported_versions": [
     "3.0.35"
   ],
   "release_url": "https://github.com/achrafguemati/blitz-unlock/releases/latest",
   "download_url": "https://blitz.gg/download",
-  "updated_at": "2026-12-06"
+  "updated_at": "2026-12-09"
 }

@@ -231,8 +231,10 @@ def test_update_badge_does_not_block_unverified_blitz_versions():
     assert "needs a patch" not in renderer
     assert "isn't supported yet" not in renderer
     assert "Patching is blocked" not in renderer
-    assert "blitz-untested:" in renderer
-    assert "still attempts the patches" in renderer
+    assert 'key: "blitz:" + latest' in renderer
+    assert "untested" not in renderer
+    assert "isn't verified" not in renderer
+    assert "still attempts the patches" not in renderer
 
 
 def test_update_badge_sits_in_header_after_version():
@@ -259,6 +261,9 @@ def test_update_badge_panel_keeps_user_copy_minimal():
     assert "Blitz runs unpatched" not in renderer
     assert "Checks run on launch" not in renderer
     assert "They send no account, machine, or usage data" not in renderer
+    assert "Installed Blitz verified" not in renderer
+    assert "Latest Blitz verified" not in renderer
+    assert "attempted anyway" not in renderer
 
 
 def _badge_state(**overrides):
@@ -316,20 +321,21 @@ process.stdout.write(JSON.stringify(window.__blitzUnlockBadgeStatus()));
     return json.loads(result.stdout)
 
 
-def test_badge_offers_update_for_unverified_blitz_build(tmp_path):
-    status = _badge_status(
-        tmp_path,
-        latestBlitz="3.0.99",
-        supportedVersions=["3.0.35"],
-    )
+def test_badge_offers_update_for_newer_blitz_build(tmp_path):
+    status = _badge_status(tmp_path, latestBlitz="3.0.99")
 
-    assert status["key"] == "blitz-untested:3.0.99"
+    assert status["key"] == "blitz:3.0.99"
     assert status["tone"] == "warn"
     assert status["action"] == "installer"
-    assert "tries the patches" in status["detail"]
+    assert status["label"] == "Blitz 3.0.99 is available"
+    assert "Update now to install it and reapply the patches." in status["detail"]
+    assert "untested" not in status["detail"]
+    assert "verified" not in status["detail"]
+    assert "untested" not in status["hint"]
+    assert "runs normally without patches" not in status["hint"]
 
 
-def test_badge_reports_unverified_installed_build_as_attempted(tmp_path):
+def test_badge_reports_unverified_installed_build_as_up_to_date(tmp_path):
     status = _badge_status(
         tmp_path,
         installed="3.0.99",
@@ -337,11 +343,13 @@ def test_badge_reports_unverified_installed_build_as_attempted(tmp_path):
         supportedVersions=["3.0.35"],
     )
 
-    assert status["key"] == "untested:3.0.99"
-    assert status["tone"] == "warn"
+    assert status["key"] == "ok"
+    assert status["tone"] == "ok"
     assert status["action"] is None
-    assert "still attempts the patches" in status["detail"]
-    assert "runs normally without patches" in status["hint"]
+    assert status["label"] == "You're up to date"
+    assert status["detail"] == f"Patch {__version__} is active on Blitz 3.0.99."
+    assert "untested" not in status["detail"]
+    assert "verified" not in status["detail"]
 
 
 def test_badge_still_reports_offline_without_offering_an_update(tmp_path):
