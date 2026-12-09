@@ -153,7 +153,7 @@ def test_update_badge_installs_only_the_manifest_release_after_verification():
     # Nothing is written or executed until the installer matches its release
     # checksum. The verification happens before openInstaller().
     verify_at = main.index("sha256(installer) !== expected")
-    open_at = main.index("return openInstaller(scriptPath)")
+    open_at = main.index("openInstaller(scriptPath)")
     assert verify_at < open_at
     assert 'throw new Error("checksum mismatch")' in main
     assert "Could not start the update" in main
@@ -190,6 +190,37 @@ def test_update_badge_auto_updates_are_windows_only():
     # Other platforms still get accurate status, but no action button.
     assert "s.autoUpdate === false" in renderer
     assert "automatic updates are available on Windows only" in renderer
+
+
+def test_update_badge_updater_is_hidden_and_non_interactive():
+    main = MAIN_SOURCE.read_text(encoding="utf-8")
+
+    assert "windowsHide: true" in main
+    assert '"/d", "/c"' in main
+    assert '"--yes"' in main
+    assert '"/k"' not in main
+    assert "terminal window" not in main
+
+
+def test_update_badge_skips_reinstall_when_patch_is_current():
+    main = MAIN_SOURCE.read_text(encoding="utf-8")
+
+    assert "installedLauncherPath" in main
+    assert "canUseInstalledLauncher" in main
+    assert "cleanVersion(releaseVersion) === cleanVersion(PATCH_VERSION)" in main
+    assert 'if (!base) return "";' in main
+    assert "existsSync" in main
+    assert 'path.join(base, "blitz-unlock", "bin", "blitz.cmd")' in main
+    assert '["/d", "/c", launcherPath, "upgrade"]' in main
+
+    fast = main.index("canUseInstalledLauncher(releaseVersion)")
+    verified = main.index("fetchBuffer(releaseBase + INSTALLER_NAME)")
+    assert fast < verified
+
+    assert "if (installerInFlight || installerStarted) return;" in main
+    assert 'child.once("exit"' in main
+    assert "The update is running in the background." in main
+    assert "stopped before finishing" in main
 
 
 def test_update_badge_panel_preserves_keyboard_focus_on_rerender():

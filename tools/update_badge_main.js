@@ -190,9 +190,36 @@
         child.once("error", reject);
         child.once("spawn", () => {
           child.unref();
-          resolve();
+          resolve(child);
         });
       });
+
+    const installedLauncherPath = () => {
+      const path = require("path");
+      const base = process.env.LOCALAPPDATA;
+      if (!base) return "";
+      return path.join(base, "blitz-unlock", "bin", "blitz.cmd");
+    };
+
+    const canUseInstalledLauncher = (releaseVersion) => {
+      if (cleanVersion(releaseVersion) === cleanVersion(PATCH_VERSION)) {
+        const launcher = installedLauncherPath();
+        return !!launcher && require("fs").existsSync(launcher);
+      }
+      return false;
+    };
+
+    const openLauncher = (launcherPath) => {
+      if (process.platform !== "win32") {
+        return Promise.reject(
+          new Error("automatic updates are available on Windows only")
+        );
+      }
+
+      return spawnDetached("cmd.exe", ["/d", "/c", launcherPath, "upgrade"], {
+        windowsHide: true,
+      });
+    };
 
     const openInstaller = (scriptPath) => {
       const path = require("path");
@@ -203,13 +230,12 @@
         );
       }
 
-      // A detached console app gets its own visible window on Windows.
-      // Run the fixed filename from its own directory so cmd.exe never has
-      // to parse an arbitrary temp path.
+      // /c closes the console when the script exits; --yes suppresses the
+      // install.bat pause. windowsHide keeps the console off screen entirely.
       return spawnDetached(
         "cmd.exe",
-        ["/d", "/k", path.basename(scriptPath)],
-        { cwd: path.dirname(scriptPath) }
+        ["/d", "/c", path.basename(scriptPath), "--yes"],
+        { cwd: path.dirname(scriptPath), windowsHide: true }
       );
     };
 
@@ -236,6 +262,50 @@
         return;
       }
       installerInFlight = true;
+
+      const begin = (childPromise, startMessage) => {
+        sendActionResult(true, startMessage);
+        return childPromise
+          .then((child) => {
+            installerStarted = true;
+            child.once("exit", (code) => {
+              if (code) {
+                installerStarted = false;
+                sendActionResult(
+                  false,
+                  "The update stopped before finishing. Open Release notes to install manually."
+                );
+              }
+            });
+            sendActionResult(
+              true,
+              "The update is running in the background. Blitz will restart when it finishes."
+            );
+          })
+          .catch((error) => {
+            const reason =
+              error && error.message ? error.message : "unknown error";
+            sendActionResult(
+              false,
+              "Could not start the update (" +
+                reason +
+                "). Open Release notes to install manually."
+            );
+          })
+          .finally(() => {
+            installerInFlight = false;
+          });
+      };
+
+      // When the running patch is already the latest release, the launcher
+      // has everything it needs. Skip the wheel download and pip reinstall.
+      if (canUseInstalledLauncher(releaseVersion)) {
+        return begin(
+          openLauncher(installedLauncherPath()),
+          "Starting the update in the background..."
+        );
+      }
+
       sendActionResult(true, "Downloading the verified installer...");
       const releaseBase =
         RELEASE_DOWNLOAD_BASE + releaseVersion + "/";
@@ -262,17 +332,10 @@
           if (process.platform !== "win32") {
             fs.chmodSync(scriptPath, 0o755);
           }
-          sendActionResult(
-            true,
-            "Opening the installer in a terminal window..."
+          return begin(
+            openInstaller(scriptPath),
+            "Opening the verified installer in the background..."
           );
-          return openInstaller(scriptPath).then(() => {
-            installerStarted = true;
-            sendActionResult(
-              true,
-              "The installer is running in a terminal window. Blitz will restart when it finishes."
-            );
-          });
         })
         .catch((error) => {
           const reason =
@@ -287,8 +350,6 @@
               friendly +
               "). Open Release notes to install manually."
           );
-        })
-        .finally(() => {
           installerInFlight = false;
         });
     };
