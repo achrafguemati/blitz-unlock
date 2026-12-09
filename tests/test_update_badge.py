@@ -196,8 +196,14 @@ def test_update_badge_auto_updates_are_windows_only():
 def test_update_badge_updater_is_hidden_and_non_interactive():
     main = MAIN_SOURCE.read_text(encoding="utf-8")
 
+    assert "spawnHiddenCommand" in main
+    assert "wscript.exe" in main
+    assert "WScript.Shell" in main
+    assert "shell.Run" in main
+    assert "0, True" in main
+    assert "WScript.Quit" in main
     assert "windowsHide: true" in main
-    assert '"/d", "/c"' in main
+    assert '"/d", "/c"' not in main
     assert '"--yes"' in main
     assert '"/k"' not in main
     assert "terminal window" not in main
@@ -212,7 +218,8 @@ def test_update_badge_skips_reinstall_when_patch_is_current():
     assert 'if (!base) return "";' in main
     assert "existsSync" in main
     assert 'path.join(base, "blitz-unlock", "bin", "blitz.cmd")' in main
-    assert '["/d", "/c", launcherPath, "upgrade"]' in main
+    assert "spawnHiddenCommand(launcherPath" in main
+    assert '["upgrade"]' in main
 
     fast = main.index("canUseInstalledLauncher(releaseVersion)")
     verified = main.index("fetchBuffer(releaseBase + INSTALLER_NAME)")
@@ -244,19 +251,26 @@ def test_update_badge_fast_path_runs_hidden_launcher():
 
     assert len(run["spawnCalls"]) == 1
     call = run["spawnCalls"][0]
-    assert call["command"] == "cmd.exe"
-    assert call["args"][:2] == ["/d", "/c"]
-    assert call["args"][2].endswith("blitz.cmd")
-    assert "local appdata" in call["args"][2]
-    assert call["args"][3] == "upgrade"
+    assert call["command"] == "wscript.exe"
+    assert len(call["args"]) == 1
+    assert call["args"][0].endswith(".vbs")
     assert call["options"]["detached"] is True
     assert call["options"]["windowsHide"] is True
     assert not any("install.bat" in url or "SHA256SUMS" in url for url in run["httpRequests"])
     assert run["actionResults"][0] == {
         "ok": True,
-        "message": "Starting the update in the background...",
+        "message": "Updating Blitz... This can take a minute or two.",
     }
     assert any("running in the background" in item["message"] for item in run["actionResults"])
+
+    assert len(run["vbsCalls"]) == 1
+    vbs = run["vbsCalls"][0]["text"]
+    assert "WScript.Shell" in vbs
+    assert "shell.Run" in vbs
+    assert "0, True" in vbs
+    assert "WScript.Quit" in vbs
+    assert "blitz.cmd" in vbs
+    assert "upgrade" in vbs
 
 
 def test_update_badge_missing_launcher_falls_back_to_verified_installer():
@@ -264,21 +278,32 @@ def test_update_badge_missing_launcher_falls_back_to_verified_installer():
 
     assert len(run["spawnCalls"]) == 1
     call = run["spawnCalls"][0]
-    assert call["args"][:3] == ["/d", "/c", "install.bat"]
-    assert call["args"][3] == "--yes"
+    assert call["command"] == "wscript.exe"
+    assert len(call["args"]) == 1
+    assert call["args"][0].endswith(".vbs")
     assert call["options"]["detached"] is True
     assert call["options"]["windowsHide"] is True
-    assert call["options"]["cwd"]
     assert any(url.endswith("/install.bat") for url in run["httpRequests"])
     assert any(url.endswith("/SHA256SUMS.txt") for url in run["httpRequests"])
+
+    assert len(run["vbsCalls"]) == 1
+    vbs = run["vbsCalls"][0]["text"]
+    assert "install.bat" in vbs
+    assert "--yes" in vbs
+    assert "CurrentDirectory" in vbs
+    assert "WScript.Quit" in vbs
 
 
 def test_update_badge_missing_localappdata_falls_back_to_verified_installer():
     run = _run_update_harness("missing-localappdata")
 
     assert len(run["spawnCalls"]) == 1
-    assert run["spawnCalls"][0]["args"][2] == "install.bat"
+    assert run["spawnCalls"][0]["command"] == "wscript.exe"
     assert any(url.endswith("/install.bat") for url in run["httpRequests"])
+
+    vbs = run["vbsCalls"][0]["text"]
+    assert "install.bat" in vbs
+    assert "--yes" in vbs
 
 
 def test_update_badge_older_patch_uses_verified_installer():
@@ -286,16 +311,20 @@ def test_update_badge_older_patch_uses_verified_installer():
 
     assert len(run["spawnCalls"]) == 1
     call = run["spawnCalls"][0]
-    assert call["args"][2] == "install.bat"
-    assert call["args"][3] == "--yes"
+    assert call["command"] == "wscript.exe"
     assert any(url.endswith("/install.bat") for url in run["httpRequests"])
+
+    vbs = run["vbsCalls"][0]["text"]
+    assert "install.bat" in vbs
+    assert "--yes" in vbs
 
 
 def test_update_badge_failed_update_clears_state_and_can_retry():
     run = _run_update_harness("failed-fast")
 
     assert len(run["spawnCalls"]) == 2
-    assert all(call["args"][2].endswith("blitz.cmd") for call in run["spawnCalls"])
+    assert all(call["command"] == "wscript.exe" for call in run["spawnCalls"])
+    assert all("blitz.cmd" in call["text"] for call in run["vbsCalls"])
     assert any(
         not item["ok"] and "stopped before finishing" in item["message"]
         for item in run["actionResults"]
@@ -325,7 +354,8 @@ def test_update_badge_describes_background_updates():
     assert "Runs the installed launcher or the checksum-verified installer" in renderer
     assert "The update is running in the background." in renderer
     assert "Blitz will restart when it finishes." in renderer
-    assert "Starting the update..." in renderer
+    assert "Updating Blitz..." in renderer
+    assert "This can take a minute or two." in renderer
     assert "Update now runs the installed launcher when the patch is current" in renderer
     assert "Download the official installer and update Blitz now" not in renderer
     assert (
@@ -335,7 +365,7 @@ def test_update_badge_describes_background_updates():
 
     assert "terminal window" not in readme
     assert "If the running blitz-unlock version matches" in readme
-    assert "Updates Blitz in the background and restarts it" in readme
+    assert "Updates Blitz in the background without opening a console window" in readme
     assert "Downloads `install.bat` for the exact release advertised" not in readme
     assert "Pressing **Update now** also downloads" not in readme
 

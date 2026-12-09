@@ -2,11 +2,19 @@
 
 All notable changes to blitz-unlock are documented in this file.
 
+## [2.8.5] — 2026-12-09
+
+### Fixed
+- Badge-triggered updates now launch through a hidden `wscript.exe` wrapper
+  instead of `cmd.exe /d /c`. This keeps the Python updater from opening a
+  console window on Windows while the update continues after Blitz closes.
+- The badge now shows "Updating Blitz... This can take a minute or two." while
+  the updater runs, so the wait is clear.
+
 ## [2.8.4] — 2026-12-09
 
 ### Changed
-- Badge-triggered updates now run hidden, with no console window and no
-  end-of-script pause.
+- Badge-triggered updates now run detached, without an end-of-script pause.
 - When the running patch is already the latest release, the badge runs the
   installed launcher directly instead of downloading and reinstalling the same
   wheel. This removes the repetitive pip work from the update.
