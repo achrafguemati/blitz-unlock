@@ -474,7 +474,10 @@
       action.busy = true;
       button.disabled = true;
       button.textContent = "Updating...";
-      setActionStatus("Starting the update...", "#8d96a8");
+      setActionStatus(
+        "Updating Blitz... This can take a minute or two.",
+        "#8d96a8"
+      );
       signalMain(INSTALLER_SIGNAL);
     }
 

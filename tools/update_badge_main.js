@@ -209,6 +209,31 @@
       return false;
     };
 
+    const spawnHiddenCommand = (targetPath, args, cwd) => {
+      const fs = require("fs");
+      const os = require("os");
+      const path = require("path");
+      const quote = (value) =>
+        '"' + String(value).replace(/"/g, '""') + '"';
+
+      const lines = ['Set shell = CreateObject("WScript.Shell")'];
+      if (cwd) lines.push("shell.CurrentDirectory = " + quote(cwd));
+      const command = ["Chr(34) & " + quote(targetPath) + " & Chr(34)"];
+      (args || []).forEach((arg) => {
+        command.push('" " & Chr(34) & ' + quote(arg) + " & Chr(34)");
+      });
+      lines.push("command = " + command.join(" & "));
+      lines.push("rc = shell.Run(command, 0, True)");
+      lines.push("WScript.Quit rc");
+
+      const dir = fs.mkdtempSync(
+        path.join(os.tmpdir(), "blitz-unlock-hidden-")
+      );
+      const vbsPath = path.join(dir, "run-hidden.vbs");
+      fs.writeFileSync(vbsPath, lines.join("\r\n") + "\r\n", "utf8");
+      return spawnDetached("wscript.exe", [vbsPath], { windowsHide: true });
+    };
+
     const openLauncher = (launcherPath) => {
       if (process.platform !== "win32") {
         return Promise.reject(
@@ -216,9 +241,7 @@
         );
       }
 
-      return spawnDetached("cmd.exe", ["/d", "/c", launcherPath, "upgrade"], {
-        windowsHide: true,
-      });
+      return spawnHiddenCommand(launcherPath, ["upgrade"]);
     };
 
     const openInstaller = (scriptPath) => {
@@ -232,10 +255,10 @@
 
       // /c closes the console when the script exits; --yes suppresses the
       // install.bat pause. windowsHide keeps the console off screen entirely.
-      return spawnDetached(
-        "cmd.exe",
-        ["/d", "/c", path.basename(scriptPath), "--yes"],
-        { cwd: path.dirname(scriptPath), windowsHide: true }
+      return spawnHiddenCommand(
+        scriptPath,
+        ["--yes"],
+        path.dirname(scriptPath)
       );
     };
 
@@ -302,7 +325,7 @@
       if (canUseInstalledLauncher(releaseVersion)) {
         return begin(
           openLauncher(installedLauncherPath()),
-          "Starting the update in the background..."
+          "Updating Blitz... This can take a minute or two."
         );
       }
 
@@ -334,7 +357,7 @@
           }
           return begin(
             openInstaller(scriptPath),
-            "Opening the verified installer in the background..."
+            "Updating Blitz... This can take a minute or two."
           );
         })
         .catch((error) => {

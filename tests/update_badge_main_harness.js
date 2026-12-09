@@ -114,6 +114,7 @@ const browserView = {
 };
 
 const spawnCalls = [];
+const vbsCalls = [];
 let firstExitResolve;
 const firstExit = new Promise(function (resolve) {
   firstExitResolve = resolve;
@@ -128,6 +129,12 @@ const childProcess = {
       args: args.slice(),
       options: Object.assign({}, options),
     });
+    if (command === "wscript.exe" && args.length) {
+      vbsCalls.push({
+        path: args[0],
+        text: fs.readFileSync(args[0], "utf8"),
+      });
+    }
     setImmediate(function () {
       child.emit("spawn");
       if (scenario === "failed-fast") {
@@ -293,6 +300,7 @@ function parseAction(text) {
       patchVersion: patchVersion,
       launcherPath: launcherPath,
       spawnCalls: spawnCalls,
+      vbsCalls: vbsCalls,
       actionResults: actions,
       httpRequests: httpRequests,
     })

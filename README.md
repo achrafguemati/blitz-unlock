@@ -271,8 +271,9 @@ ready. Dismissing a banner only hides that event; a new version brings it back.
 2. Otherwise downloads `install.bat` for the exact release advertised by the
    patch manifest and verifies it against that release's `SHA256SUMS.txt`. If
    the release is unavailable or the checksum does not match, nothing runs.
-3. Updates Blitz in the background and restarts it. It reapplies the patches,
-   installs the latest Blitz build when needed, and checks that Blitz starts.
+3. Updates Blitz in the background without opening a console window, then
+   restarts it. It reapplies the patches, installs the latest Blitz build when
+   needed, and checks that Blitz starts.
    If patching fails twice, Blitz stays on the new build and runs normally
    without patches.
 4. Blitz closes and reopens automatically. If the update stops before
