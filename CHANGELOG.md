@@ -2,6 +2,17 @@
 
 All notable changes to blitz-unlock are documented in this file.
 
+## [2.8.4] — 2026-12-09
+
+### Changed
+- Badge-triggered updates now run hidden, with no console window and no
+  end-of-script pause.
+- When the running patch is already the latest release, the badge runs the
+  installed launcher directly instead of downloading and reinstalling the same
+  wheel. This removes the repetitive pip work from the update.
+- Updater failures now clear the in-progress state and explain that the update
+  stopped, instead of leaving the badge on "Updating..." forever.
+
 ## [2.8.3] — 2026-12-09
 
 ### Changed
