@@ -15,7 +15,7 @@
     var CHECK_SIGNAL = "blitz-unlock:check";
     var INSTALLER_SIGNAL = "blitz-unlock:run-installer";
     var DEFAULT_ACTION_MESSAGE =
-      "Downloads the official, checksum-verified installer and runs it in a terminal window. Blitz will close and reopen.";
+      "Runs the installed launcher or the checksum-verified installer, updates Blitz in the background, and restarts it. Blitz will close and reopen.";
 
     var TONES = {
       ok: {
@@ -51,7 +51,7 @@
     var state = window.__blitzUnlockUpdate || null;
     var action = {
       busy: !!(state && state.installing),
-      message: state && state.installing ? "The installer is running in a terminal window." : "",
+      message: state && state.installing ? "The update is running in the background." : "",
       color: "#8d96a8",
     };
     var ui = {
@@ -202,7 +202,7 @@
           hint:
             s.autoUpdate === false
               ? "Open Release notes to download and install the release manually on this platform."
-              : "The installer updates blitz-unlock and Blitz when needed, then reapplies the patches. Your account and settings are not changed.",
+              : "The update installs the latest Blitz build when needed, then reapplies the patches. Your account and settings are not changed.",
         };
       }
 
@@ -474,7 +474,7 @@
       action.busy = true;
       button.disabled = true;
       button.textContent = "Updating...";
-      setActionStatus("Downloading the verified installer...", "#8d96a8");
+      setActionStatus("Starting the update...", "#8d96a8");
       signalMain(INSTALLER_SIGNAL);
     }
 
@@ -488,7 +488,7 @@
       }
       setActionStatus(
         detail.message ||
-          (ok ? "The installer is starting..." : "The update could not start."),
+          (ok ? "The update is starting..." : "The update could not start."),
         ok ? "#8d96a8" : "#ff8a8a"
       );
     });
@@ -701,7 +701,7 @@
         updateBtn.disabled = action.busy;
         updateBtn.setAttribute(
           "aria-label",
-          "Download the official installer and update Blitz now"
+          "Update Blitz now"
         );
         updateBtn.addEventListener("click", function (event) {
           if (!event || !event.isTrusted) return;
@@ -742,7 +742,7 @@
           make(
             "div",
             "margin-top:12px;color:#6f788a;font-size:11px;",
-            "Update now downloads the official installer, verifies its SHA-256 checksum, then runs it. Blitz auto-update stays disabled."
+            "Update now runs the installed launcher when the patch is current, or downloads and verifies the official installer. Blitz auto-update stays disabled."
           )
         );
       }
@@ -815,7 +815,7 @@
           action.busy = true;
           if (!action.message) {
             action.message =
-              "The installer is running in a terminal window. Blitz will restart when it finishes.";
+              "The update is running in the background. Blitz will restart when it finishes.";
           }
         }
         if (ui.panel) renderPanel();

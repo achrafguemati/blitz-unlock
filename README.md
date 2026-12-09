@@ -246,8 +246,8 @@ client.
 With the `update-badge` patch enabled, Blitz shows a small shield button in the
 top bar, directly after the Blitz version label, and a one-line banner when
 action is needed.
-It never enables Blitz's auto-updater. It only downloads an installer or
-changes Blitz after you press **Update now**.
+It never enables Blitz's auto-updater. It changes Blitz only after you press
+**Update now**.
 
 The indicator compares the running Blitz version (from the Electron app, not the
 page URL), the latest Blitz version published in Blitz's public `latest.yml`
@@ -266,16 +266,17 @@ ready. Dismissing a banner only hides that event; a new version brings it back.
 
 **What Update now does**
 
-1. Downloads `install.bat` for the exact release advertised by the patch
-   manifest.
-2. Verifies the installer against that release's `SHA256SUMS.txt`. If the
-   release is unavailable or the checksum does not match, nothing runs.
-3. Opens a terminal window and runs the official installer. It updates
-   blitz-unlock, installs the latest Blitz build when needed, reapplies the
-   recommended patches, and checks that Blitz starts. If patching fails twice,
-   Blitz stays on the new build and runs normally without patches.
-4. Blitz closes and reopens automatically. The terminal shows progress and
-   errors; if you close it before it finishes, reopen Blitz and try again.
+1. If the running blitz-unlock version matches the advertised patch version,
+   starts the update with the already-installed launcher.
+2. Otherwise downloads `install.bat` for the exact release advertised by the
+   patch manifest and verifies it against that release's `SHA256SUMS.txt`. If
+   the release is unavailable or the checksum does not match, nothing runs.
+3. Updates Blitz in the background and restarts it. It reapplies the patches,
+   installs the latest Blitz build when needed, and checks that Blitz starts.
+   If patching fails twice, Blitz stays on the new build and runs normally
+   without patches.
+4. Blitz closes and reopens automatically. If the update stops before
+   finishing, the badge says so; reopen Blitz and try again.
 
 If Blitz 3.0.37 is published, the panel reports it immediately as an orange
 "Blitz 3.0.37 is available" state with an **Update now** button. It installs
@@ -285,13 +286,14 @@ pristine files are restored and Blitz runs normally without patches.
 The check runs on launch, at most once every six hours while Blitz is open, and
 whenever you press **Check now**. It sends no account, machine, or usage data:
 one GET for the public manifest and one GET for Blitz's public version feed (the
-same feed the official updater reads). Pressing **Update now** also downloads
-the installer, checksum file, and release assets from GitHub. Disable the patch
+same feed the official updater reads). When the installed launcher cannot be
+used, pressing **Update now** downloads the installer, checksum file, and
+release assets from GitHub. Disable the patch
 in `config.yaml` if you prefer no update checks at all.
 
 The `supported_versions` field in `patch-manifest.json` lists builds the CLI has
 verified for `--strict-versions`. The badge prompts for any newer Blitz build,
-whether or not that build is in the list, and the installer always tries the
+whether or not that build is in the list, and the update always tries the
 patches with the normal all-or-nothing fallback. When a new Blitz build is
 tested, add it to `supported_versions`, set `latest_blitz_version`, and commit.
 Bump the package version when the patch code or behavior changes.

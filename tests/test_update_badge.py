@@ -20,6 +20,7 @@ MANIFEST_PATH = REPO_ROOT / "patch-manifest.json"
 BUILD_SCRIPT = REPO_ROOT / "tools" / "build_update_badge.py"
 RENDERER_SOURCE = REPO_ROOT / "tools" / "update_badge_renderer.js"
 MAIN_SOURCE = REPO_ROOT / "tools" / "update_badge_main.js"
+MAIN_HARNESS = REPO_ROOT / "tests" / "update_badge_main_harness.js"
 
 
 def load_manifest() -> dict:
@@ -153,7 +154,7 @@ def test_update_badge_installs_only_the_manifest_release_after_verification():
     # Nothing is written or executed until the installer matches its release
     # checksum. The verification happens before openInstaller().
     verify_at = main.index("sha256(installer) !== expected")
-    open_at = main.index("return openInstaller(scriptPath)")
+    open_at = main.index("openInstaller(scriptPath)")
     assert verify_at < open_at
     assert 'throw new Error("checksum mismatch")' in main
     assert "Could not start the update" in main
@@ -190,6 +191,153 @@ def test_update_badge_auto_updates_are_windows_only():
     # Other platforms still get accurate status, but no action button.
     assert "s.autoUpdate === false" in renderer
     assert "automatic updates are available on Windows only" in renderer
+
+
+def test_update_badge_updater_is_hidden_and_non_interactive():
+    main = MAIN_SOURCE.read_text(encoding="utf-8")
+
+    assert "windowsHide: true" in main
+    assert '"/d", "/c"' in main
+    assert '"--yes"' in main
+    assert '"/k"' not in main
+    assert "terminal window" not in main
+
+
+def test_update_badge_skips_reinstall_when_patch_is_current():
+    main = MAIN_SOURCE.read_text(encoding="utf-8")
+
+    assert "installedLauncherPath" in main
+    assert "canUseInstalledLauncher" in main
+    assert "cleanVersion(releaseVersion) === cleanVersion(PATCH_VERSION)" in main
+    assert 'if (!base) return "";' in main
+    assert "existsSync" in main
+    assert 'path.join(base, "blitz-unlock", "bin", "blitz.cmd")' in main
+    assert '["/d", "/c", launcherPath, "upgrade"]' in main
+
+    fast = main.index("canUseInstalledLauncher(releaseVersion)")
+    verified = main.index("fetchBuffer(releaseBase + INSTALLER_NAME)")
+    assert fast < verified
+
+    assert "if (installerInFlight || installerStarted) return;" in main
+    assert 'child.once("exit"' in main
+    assert "The update is running in the background." in main
+    assert "stopped before finishing" in main
+
+
+def _run_update_harness(scenario: str, patch_version: str = "2.8.4") -> dict:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required to exercise the badge updater")
+
+    result = subprocess.run(
+        [node, str(MAIN_HARNESS), str(MAIN_SOURCE), scenario, patch_version],
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_update_badge_fast_path_runs_hidden_launcher():
+    run = _run_update_harness("fast")
+
+    assert len(run["spawnCalls"]) == 1
+    call = run["spawnCalls"][0]
+    assert call["command"] == "cmd.exe"
+    assert call["args"][:2] == ["/d", "/c"]
+    assert call["args"][2].endswith("blitz.cmd")
+    assert "local appdata" in call["args"][2]
+    assert call["args"][3] == "upgrade"
+    assert call["options"]["detached"] is True
+    assert call["options"]["windowsHide"] is True
+    assert not any("install.bat" in url or "SHA256SUMS" in url for url in run["httpRequests"])
+    assert run["actionResults"][0] == {
+        "ok": True,
+        "message": "Starting the update in the background...",
+    }
+    assert any("running in the background" in item["message"] for item in run["actionResults"])
+
+
+def test_update_badge_missing_launcher_falls_back_to_verified_installer():
+    run = _run_update_harness("missing-launcher")
+
+    assert len(run["spawnCalls"]) == 1
+    call = run["spawnCalls"][0]
+    assert call["args"][:3] == ["/d", "/c", "install.bat"]
+    assert call["args"][3] == "--yes"
+    assert call["options"]["detached"] is True
+    assert call["options"]["windowsHide"] is True
+    assert call["options"]["cwd"]
+    assert any(url.endswith("/install.bat") for url in run["httpRequests"])
+    assert any(url.endswith("/SHA256SUMS.txt") for url in run["httpRequests"])
+
+
+def test_update_badge_missing_localappdata_falls_back_to_verified_installer():
+    run = _run_update_harness("missing-localappdata")
+
+    assert len(run["spawnCalls"]) == 1
+    assert run["spawnCalls"][0]["args"][2] == "install.bat"
+    assert any(url.endswith("/install.bat") for url in run["httpRequests"])
+
+
+def test_update_badge_older_patch_uses_verified_installer():
+    run = _run_update_harness("older-patch", patch_version="2.8.3")
+
+    assert len(run["spawnCalls"]) == 1
+    call = run["spawnCalls"][0]
+    assert call["args"][2] == "install.bat"
+    assert call["args"][3] == "--yes"
+    assert any(url.endswith("/install.bat") for url in run["httpRequests"])
+
+
+def test_update_badge_failed_update_clears_state_and_can_retry():
+    run = _run_update_harness("failed-fast")
+
+    assert len(run["spawnCalls"]) == 2
+    assert all(call["args"][2].endswith("blitz.cmd") for call in run["spawnCalls"])
+    assert any(
+        not item["ok"] and "stopped before finishing" in item["message"]
+        for item in run["actionResults"]
+    )
+
+
+def test_update_badge_duplicate_click_starts_one_update():
+    run = _run_update_harness("duplicate")
+
+    assert len(run["spawnCalls"]) == 1
+
+
+def test_update_badge_checksum_mismatch_starts_nothing():
+    run = _run_update_harness("checksum-mismatch")
+
+    assert run["spawnCalls"] == []
+    assert any(
+        not item["ok"] and "checksum mismatch" in item["message"] for item in run["actionResults"]
+    )
+
+
+def test_update_badge_describes_background_updates():
+    renderer = RENDERER_SOURCE.read_text(encoding="utf-8")
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+
+    assert "terminal window" not in renderer
+    assert "Runs the installed launcher or the checksum-verified installer" in renderer
+    assert "The update is running in the background." in renderer
+    assert "Blitz will restart when it finishes." in renderer
+    assert "Starting the update..." in renderer
+    assert "Update now runs the installed launcher when the patch is current" in renderer
+    assert "Download the official installer and update Blitz now" not in renderer
+    assert (
+        "Update now downloads the official installer, verifies its SHA-256 checksum, then runs it"
+        not in renderer
+    )
+
+    assert "terminal window" not in readme
+    assert "If the running blitz-unlock version matches" in readme
+    assert "Updates Blitz in the background and restarts it" in readme
+    assert "Downloads `install.bat` for the exact release advertised" not in readme
+    assert "Pressing **Update now** also downloads" not in readme
 
 
 def test_update_badge_panel_preserves_keyboard_focus_on_rerender():
