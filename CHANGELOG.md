@@ -2,6 +2,13 @@
 
 All notable changes to blitz-unlock are documented in this file.
 
+## [2.8.6] — 2026-12-24
+
+### Fixed
+- Updated the `privacy-install-ping-off` patch anchor for Blitz 3.0.41's
+  rewritten updater startup, so all enabled patches apply again.
+- Blitz 3.0.41 is now in the verified version list alongside 3.0.35.
+
 ## [2.8.5] — 2026-12-09
 
 ### Fixed

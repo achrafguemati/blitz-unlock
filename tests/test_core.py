@@ -530,6 +530,50 @@ def test_privacy_patches_are_present_and_valid():
         assert "blitz-unlock" in patch.replace
 
 
+def test_privacy_install_ping_patch_applies_to_known_updater_layouts(tmp_path):
+    patches_dir = Path(__file__).resolve().parents[1] / "src" / "blitz_cli" / "patches"
+    patch = {p.name: p for p in load_patches(patches_dir)}["privacy-install-ping-off"]
+    layouts = {
+        "3.0.35": (
+            "    const installDetails = await getInstallationDetails();\n"
+            "    let machineId;\n"
+            "    try {\n"
+            "      machineId = getMachineID();\n"
+            '      log.info("[core]", "machineID", machineId);\n'
+            "    } catch (e) {\n"
+            '      log.error("[core]", "machineID not found");\n'
+            "    }\n"
+            "\n"
+            "    if (!installDetails && machineId) {\n"
+            '      fetch("https://science.v2.iesdev.com/append");\n'
+            "    }\n"
+        ),
+        "3.0.41": (
+            "    const installDetails = await getInstallationDetails();\n"
+            "    let machineId;\n"
+            "    try {\n"
+            "      machineId = getMachineID();\n"
+            '      log.info("[core]", `Machine ID ${machineId}`);\n'
+            "    } catch (e) {\n"
+            '      log.error("[core]", `Machine ID unavailable: ${errorMessage(e)}`);\n'
+            "    }\n"
+            "\n"
+            "    if (!installDetails && machineId) {\n"
+            '      fetch("https://science.v2.iesdev.com/append");\n'
+            "    }\n"
+        ),
+    }
+    for version, source in layouts.items():
+        root = tmp_path / version
+        target = root / "src" / "autoUpdater" / "index.js"
+        target.parent.mkdir(parents=True)
+        target.write_text(source, encoding="utf-8")
+        apply_patch(root, patch)
+        patched = target.read_text(encoding="utf-8")
+        assert "blitz-unlock: privacy - never log or report the machine id." in patched
+        assert "    return;\n    let machineId;" in patched
+
+
 def test_cdp_patch_includes_privacy_guards():
     patches_dir = Path(__file__).resolve().parents[1] / "src" / "blitz_cli" / "patches"
     patches = {p.name: p for p in load_patches(patches_dir)}

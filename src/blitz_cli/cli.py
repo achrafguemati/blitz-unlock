@@ -84,7 +84,7 @@ logger = get_logger()
 
 # Blitz versions verified against the included patches. Other versions are
 # still attempted; failures are rolled back and Blitz stays unpatched.
-SUPPORTED_BLITZ_VERSIONS = ["3.0.35"]
+SUPPORTED_BLITZ_VERSIONS = ["3.0.35", "3.0.41"]
 REPO = "achrafguemati/blitz-unlock"
 RELEASES_URL = f"https://github.com/{REPO}/releases/latest"
 LATEST_INSTALLER_URL = f"{RELEASES_URL}/download/install.bat"

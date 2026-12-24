@@ -216,7 +216,7 @@ the installers, release assets, or support.
 
 ## Supported Blitz versions
 
-Patches are verified against Blitz **3.0.35** and are matched by exact source
+Patches are verified against Blitz **3.0.35** and **3.0.41** and are matched by exact source
 anchors. That version is the compatibility baseline, not a hard allowlist:
 `blitz patch`, `blitz upgrade`, and the Windows installer attempt the patches on
 every detected Blitz build, including versions released after this blitz-unlock
