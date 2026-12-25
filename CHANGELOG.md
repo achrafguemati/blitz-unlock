@@ -2,6 +2,15 @@
 
 All notable changes to blitz-unlock are documented in this file.
 
+## [2.8.7] — 2026-12-25
+
+### Added
+- New `aram-bench-swap` patch, enabled by default. It removes Blitz's
+  client-side 2.5-second bench-swap cooldown in ARAM champion select, so the
+  next bench swap is accepted immediately. It rewrites only the known remote
+  cooldown constant, leaves LCU/server rules, timers, and teammate trades
+  untouched, and falls back to the normal wait if Blitz changes the remote code.
+
 ## [2.8.6] — 2026-12-24
 
 ### Fixed
