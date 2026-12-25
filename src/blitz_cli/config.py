@@ -32,6 +32,7 @@ logger = get_logger()
 RECOMMENDED_ENABLED_PATCHES = (
     "pro-subscriber",
     "cdp-pro-subscriber",
+    "aram-bench-swap",
     "remove-ad-slots",
     "disable-autoupdate",
     "ota-suppress",

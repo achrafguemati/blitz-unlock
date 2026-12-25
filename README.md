@@ -166,6 +166,7 @@ Create `~/.config/blitz-unlock/config.yaml` (or `.toml`; the legacy
 enabled_patches:
   - pro-subscriber
   - cdp-pro-subscriber
+  - aram-bench-swap
   - remove-ad-slots
   - disable-autoupdate
   - ota-suppress
@@ -305,6 +306,7 @@ Bump the package version when the patch code or behavior changes.
 |-------|-------------|
 | `pro-subscriber` | Injects `PRO_SUBSCRIBER` into the main-process `fetchUser()` result so game handlers and window sizing treat the account as premium. |
 | `cdp-pro-subscriber` | Rewrites the web app's `auth.blitz.gg` GraphQL response via the Chrome DevTools Protocol (Fetch domain) so the UI shows Premium. Also drops science/GA/geo-IP requests and scrubs the stored hardware fingerprint. |
+| `aram-bench-swap` | Removes Blitz's client-side 2.5-second bench-swap cooldown in ARAM champion select so the next bench swap is accepted immediately. Leaves LCU/server rules, timers, and teammate trades untouched; fails open if the remote chunk changes. |
 | `remove-ad-slots` | Hides ad slot elements and restores full content width after page load. |
 | `disable-autoupdate` | Disables the automatic updater so a new Blitz build cannot replace the patched files unexpectedly. |
 | `ota-suppress` | Suppresses OTA-triggered web app reloads and version notifications. |
