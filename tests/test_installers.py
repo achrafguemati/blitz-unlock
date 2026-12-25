@@ -135,3 +135,48 @@ def test_release_publishes_only_the_windows_installer():
     assert "cp install.bat install.sh release-assets/" not in workflow
     assert "sha256sum install.bat blitz-unlock-wheel.zip" in workflow
     assert "install.sh" not in workflow
+
+
+def test_install_bat_refreshes_recommended_config_through_package():
+    text = INSTALL_BAT.read_text(encoding="utf-8")
+
+    assert "call :WriteConfig" in text
+    assert '"%PYTHON%" -m blitz_cli --config "%CONFIG%" config --write-recommended' in text
+    assert "exit /b %ERRORLEVEL%" in text
+    assert 'findstr /C:"privacy-block-telemetry"' not in text
+    assert 'findstr /C:"update-badge"' not in text
+    assert ":WriteConfigNow" not in text
+    assert ":RewriteConfig" not in text
+
+
+def test_write_recommended_config_adds_new_patch_to_existing_config(tmp_path):
+    import yaml
+
+    from blitz_cli.config import (
+        RECOMMENDED_DISABLED_PATCHES,
+        RECOMMENDED_ENABLED_PATCHES,
+        write_recommended_config,
+    )
+
+    old_enabled = [name for name in RECOMMENDED_ENABLED_PATCHES if name != "aram-bench-swap"]
+    old_disabled = list(RECOMMENDED_DISABLED_PATCHES)
+    config_path = tmp_path / "config.yaml"
+    old_text = yaml.safe_dump(
+        {
+            "enabled_patches": old_enabled + ["custom-patch"],
+            "disabled_patches": old_disabled,
+        },
+        sort_keys=False,
+    )
+    config_path.write_text(old_text, encoding="utf-8")
+
+    changed, backup = write_recommended_config(config_path)
+
+    assert changed is True
+    assert backup is not None
+    assert backup.read_text(encoding="utf-8") == old_text
+    data = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    assert "aram-bench-swap" in data["enabled_patches"]
+    assert "custom-patch" in data["enabled_patches"]
+    assert set(RECOMMENDED_ENABLED_PATCHES) <= set(data["enabled_patches"])
+    assert set(RECOMMENDED_DISABLED_PATCHES) <= set(data["disabled_patches"])

@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "patch_version": "2.8.7",
+  "patch_version": "2.8.8",
   "latest_blitz_version": "3.0.41",
   "supported_versions": [
     "3.0.35",

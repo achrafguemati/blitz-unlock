@@ -584,40 +584,8 @@ exit /b 0
 :WriteConfig
 if not exist "%USERPROFILE%\.config\blitz-unlock" mkdir "%USERPROFILE%\.config\blitz-unlock" >nul 2>&1
 if not exist "%USERPROFILE%\.config\blitz-unlock" exit /b 1
-if not exist "%CONFIG%" goto :WriteConfigNow
-findstr /C:"privacy-block-telemetry" "%CONFIG%" >nul 2>&1
-if errorlevel 1 goto :RewriteConfig
-findstr /C:"update-badge" "%CONFIG%" >nul 2>&1
-if not errorlevel 1 exit /b 0
-
-:RewriteConfig
-copy /y "%CONFIG%" "%CONFIG%.bak" >nul 2>&1
-echo [!] Existing config is missing part of the current patch set.
-echo     A backup was saved as config.yaml.bak.
-
-:WriteConfigNow
->"%CONFIG%" (
-    echo # blitz-unlock configuration
-    echo enabled_patches:
-    echo   - pro-subscriber
-    echo   - cdp-pro-subscriber
-    echo   - remove-ad-slots
-    echo   - disable-autoupdate
-    echo   - ota-suppress
-    echo   - privacy-anon-machine-id
-    echo   - privacy-machine-info-off
-    echo   - privacy-crash-reports-off
-    echo   - privacy-machine-segment-off
-    echo   - privacy-install-ping-off
-    echo   - privacy-machine-id-file
-    echo   - privacy-block-telemetry
-    echo   - update-badge
-    echo disabled_patches:
-    echo   - ad-block
-)
-if errorlevel 1 exit /b 1
-echo [OK] Recommended patch configuration written.
-exit /b 0
+"%PYTHON%" -m blitz_cli --config "%CONFIG%" config --write-recommended
+exit /b %ERRORLEVEL%
 
 :WritePortablePth
 if not exist "%PY_DIR%" exit /b 1
