@@ -63,9 +63,10 @@ downloads cannot run on the machine, it tries `winget` as a fallback.
 
 The batch file downloads the latest release bundle and verifies it against the
 published `SHA256SUMS.txt`. It refuses to install when the checksums are
-missing or do not match. It then writes the recommended patch configuration,
-updates Blitz, applies the patches, and verifies that Blitz starts. If patching
-breaks Blitz, it rolls back to the pristine files automatically.
+missing or do not match. It then updates the recommended patch configuration
+(adds newly recommended patches to an existing configuration and keeps a `.bak`
+copy), updates Blitz, applies the patches, and verifies that Blitz starts. If
+patching breaks Blitz, it rolls back to the pristine files automatically.
 
 It can also be run from a terminal:
 

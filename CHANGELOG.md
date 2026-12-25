@@ -2,6 +2,15 @@
 
 All notable changes to blitz-unlock are documented in this file.
 
+## [2.8.8] — 2026-12-25
+
+### Fixed
+- The Windows installer now refreshes existing patch configuration through
+  `blitz_cli config --write-recommended` instead of checking two hardcoded
+  patch names. Upgrades now pick up newly recommended patches such as
+  `aram-bench-swap`, merge them into the existing configuration, and keep a
+  `.bak` copy.
+
 ## [2.8.7] — 2026-12-25
 
 ### Added
