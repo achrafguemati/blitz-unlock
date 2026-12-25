@@ -2,6 +2,14 @@
 
 All notable changes to blitz-unlock are documented in this file.
 
+## [2.8.9] — 2026-12-26
+
+### Fixed
+- `aram-bench-swap` now bypasses Blitz's service-worker cache for the
+  Blitz window, so the cooldown chunk rewrite reaches the page instead of
+  being shadowed by the cached `var E=2500;` copy. Bench swaps no longer wait
+  for Blitz's client-side 2.5-second cooldown.
+
 ## [2.8.8] — 2026-12-25
 
 ### Fixed
