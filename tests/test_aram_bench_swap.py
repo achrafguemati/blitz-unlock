@@ -83,6 +83,22 @@ def _by_id(items: list[dict]) -> dict:
     return {item["requestId"]: item for item in items}
 
 
+def _assert_service_worker_bypassed(run: dict) -> None:
+    commands = run["commands"]
+    methods = [command["method"] for command in commands]
+    assert "Network.enable" in methods
+    assert "Network.setBypassServiceWorker" in methods
+    bypass_calls = [
+        command for command in commands if command["method"] == "Network.setBypassServiceWorker"
+    ]
+    assert bypass_calls
+    assert all(command.get("bypass") is True for command in bypass_calls)
+    network_enable = methods.index("Network.enable")
+    bypass = methods.index("Network.setBypassServiceWorker")
+    fetch_enable = len(methods) - 1 - methods[::-1].index("Fetch.enable")
+    assert network_enable < bypass < fetch_enable
+
+
 def test_aram_bench_swap_patch_is_enabled_and_safe_to_scope():
     patches = _patches()
     assert "aram-bench-swap" in patches
@@ -179,6 +195,7 @@ def test_aram_bench_swap_rewrites_only_the_remote_cooldown_chunk(tmp_path: Path)
         "blitz-desktop.blitz.gg" in pattern["urlPattern"] and pattern["requestStage"] == "Response"
         for pattern in patterns
     )
+    _assert_service_worker_bypassed(run)
 
 
 def test_aram_bench_swap_works_without_the_pro_web_patch(tmp_path: Path):
@@ -200,3 +217,4 @@ def test_aram_bench_swap_works_without_the_pro_web_patch(tmp_path: Path):
     assert any(
         "blitz-desktop.blitz.gg" in pattern["urlPattern"] for pattern in enable_calls[0]["patterns"]
     )
+    _assert_service_worker_bypassed(run)

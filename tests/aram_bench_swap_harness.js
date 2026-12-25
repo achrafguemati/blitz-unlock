@@ -31,6 +31,7 @@ class FakeDebugger extends EventEmitter {
       method: method,
       requestId: params && params.requestId,
       patterns: params && params.patterns,
+      bypass: params && params.bypass,
     });
     if (method === "Fetch.getResponseBody") {
       const response = responses.get(params.requestId);
