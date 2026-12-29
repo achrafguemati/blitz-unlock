@@ -48,7 +48,12 @@ def setup_logging(
     logger.propagate = False
 
     # Clear any handlers added by previous calls (idempotent).
-    logger.handlers.clear()
+    for existing_handler in logger.handlers[:]:
+        logger.removeHandler(existing_handler)
+        try:
+            existing_handler.close()
+        except Exception:  # noqa: BLE001 - best-effort cleanup
+            pass
 
     # Console handler — always human readable.
     console_handler = logging.StreamHandler(stream if stream is not None else sys.stdout)

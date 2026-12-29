@@ -2,6 +2,15 @@
 
 All notable changes to blitz-unlock are documented in this file.
 
+## [2.8.10] — 2026-12-29
+
+### Fixed
+- Added Blitz **3.0.42** to the verified builds. All patches apply cleanly to
+  its sources, and the ARAM cooldown chunk still matches the exact rewrite
+  signature. Patches now persist across Blitz updates to 3.0.42, and `upgrade`
+  logs to `%USERPROFILE%\.config\blitz-unlock\blitz-cli.log` so hidden-update
+  failures are diagnosable.
+
 ## [2.8.9] — 2026-12-26
 
 ### Fixed

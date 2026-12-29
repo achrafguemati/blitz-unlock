@@ -41,6 +41,7 @@ from .config import (
     RECOMMENDED_DISABLED_PATCHES,
     RECOMMENDED_ENABLED_PATCHES,
     BlitzCLIConfig,
+    config_root,
     config_to_dict,
     default_config_path,
     load_config,
@@ -84,7 +85,7 @@ logger = get_logger()
 
 # Blitz versions verified against the included patches. Other versions are
 # still attempted; failures are rolled back and Blitz stays unpatched.
-SUPPORTED_BLITZ_VERSIONS = ["3.0.35", "3.0.41"]
+SUPPORTED_BLITZ_VERSIONS = ["3.0.35", "3.0.41", "3.0.42"]
 REPO = "achrafguemati/blitz-unlock"
 RELEASES_URL = f"https://github.com/{REPO}/releases/latest"
 LATEST_INSTALLER_URL = f"{RELEASES_URL}/download/install.bat"
@@ -274,7 +275,11 @@ def _configure_logging(config: BlitzCLIConfig, *, json_output: bool = False) -> 
         level = logging.DEBUG
     else:
         level = logging.INFO
-    setup_logging(level=level, stream=sys.stderr if json_output else sys.stdout)
+    setup_logging(
+        level=level,
+        log_file=config_root() / "blitz-cli.log",
+        stream=sys.stderr if json_output else sys.stdout,
+    )
 
 
 def main(argv: Optional[List[str]] = None) -> int:
