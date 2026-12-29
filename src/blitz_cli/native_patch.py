@@ -22,6 +22,8 @@ are patched as well.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import shutil
 import time
@@ -139,6 +141,47 @@ def patch_core(path: Path) -> bool:
         ) from exc
 
     logger.info("Patched native tamper check: %s", path)
+    return True
+
+
+def update_native_hash_manifest(src_dir: Path, core_path: Path) -> bool:
+    """Refresh ``src/binary-hashes.json`` for the patched ``blitz_core.node``.
+
+    Blitz 3.0.42 added a JavaScript-side SHA-256 check that compares
+    ``%APPDATA%/Blitz/blitz-deps/<version>/blitz_core.node`` against this
+    manifest.  Older builds do not ship the manifest, so they are left alone.
+
+    Returns:
+        ``True`` when the manifest was updated, ``False`` when no matching
+        manifest entry needed changing.
+    """
+    manifest = src_dir / "src" / "binary-hashes.json"
+    if not manifest.exists():
+        return False
+    try:
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise PatchError(
+            "Cannot read the native module hash manifest",
+            detail=f"{manifest}: {exc}",
+        ) from exc
+    if not isinstance(data, dict) or "blitz_core.node" not in data:
+        raise PatchError(
+            "Native module hash manifest has an unexpected layout",
+            detail=f"{manifest} does not contain a 'blitz_core.node' entry",
+        )
+    digest = hashlib.sha256(core_path.read_bytes()).hexdigest()
+    if data["blitz_core.node"] == digest:
+        return False
+    data["blitz_core.node"] = digest
+    try:
+        manifest.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    except OSError as exc:
+        raise PatchError(
+            "Cannot update the native module hash manifest",
+            detail=f"{manifest}: {exc}",
+        ) from exc
+    logger.info("Updated binary-hashes.json for patched %s", core_path.name)
     return True
 
 
