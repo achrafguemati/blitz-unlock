@@ -47,6 +47,11 @@ from .config import (
     load_config,
     write_recommended_config,
 )
+from .electron_fuse import (
+    integrity_fuse_state,
+    patch_integrity_fuse,
+    restore_integrity_fuse,
+)
 from .exceptions import (
     BackupError,
     BlitzCLIError,
@@ -70,6 +75,7 @@ from .native_patch import (
     patch_cached_cores,
     patch_core,
     sync_cached_cores,
+    update_native_hash_manifest,
 )
 from .patch_engine import apply_all_patches, load_patches
 from .platform import (
@@ -474,11 +480,19 @@ def _restore_pre_update_snapshot(
         kill_blitz_processes(info, paths.app_dir)
         manager.rollback("pre-update", target_dir=paths.app_dir, verify_first=False)
         sync_cached_cores(paths.blitz_core_node)
+        restore_integrity_fuse(_executable_path(paths))
         _resign_if_macos(paths)
     except Exception as exc:  # noqa: BLE001
         logger.error("Could not restore the pre-update backup: %s", exc)
         return False
     return True
+
+
+def _executable_path(paths: BlitzPlatformPaths) -> Optional[Path]:
+    """Return Blitz's launcher path when *paths* describes a real install."""
+    if not hasattr(paths, "app_dir"):
+        return None
+    return blitz_executable(paths)
 
 
 def _resign_if_macos(paths: BlitzPlatformPaths) -> None:
@@ -540,6 +554,12 @@ def _ensure_normal_install(paths: BlitzPlatformPaths) -> bool:
                 restored = True
     except Exception as exc:  # noqa: BLE001
         logger.error("Could not restore the unpatched native module: %s", exc)
+
+    try:
+        if restore_integrity_fuse(_executable_path(paths)):
+            restored = True
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Could not restore the Electron ASAR integrity fuse: %s", exc)
 
     if restored:
         _resign_if_macos(paths)
@@ -1002,6 +1022,7 @@ def run_patch_on_installed(
     node_path, _npm_path, npx_path = require_node_tools()
     _all_files, unpacked = parse_asar_header(paths.asar)
     unpack_glob = derive_unpack_glob(_all_files, unpacked)
+    exe_path = _executable_path(paths)
 
     result = _run_patch_attempts(
         lambda: _apply_patches_and_repack(
@@ -1011,8 +1032,9 @@ def run_patch_on_installed(
             npx_path,
             unpack_glob,
             unpacked,
+            exe_path,
         ),
-        lambda: _restore_pristine_files(paths, pristine, core_pristine),
+        lambda: _restore_pristine_files(paths, pristine, core_pristine, exe_path),
     )
     if result == 0:
         _resign_if_macos(paths)
@@ -1022,7 +1044,7 @@ def run_patch_on_installed(
                 "before relying on Blitz."
             )
             return 0
-        return _verify_patch_or_rollback(paths, info, pristine, core_pristine)
+        return _verify_patch_or_rollback(paths, info, pristine, core_pristine, exe_path)
     return result
 
 
@@ -1031,6 +1053,7 @@ def _verify_patch_or_rollback(
     info: PlatformInfo,
     pristine: Path,
     core_pristine: Optional[Path],
+    exe_path: Optional[Path] = None,
 ) -> int:
     """Confirm a patched Blitz starts, rolling back if it does not.
 
@@ -1048,7 +1071,7 @@ def _verify_patch_or_rollback(
 
     logger.error("Patched Blitz did not start: %s", detail)
     logger.error("Rolling back to the pristine files ...")
-    _restore_pristine_files(paths, pristine, core_pristine)
+    _restore_pristine_files(paths, pristine, core_pristine, exe_path)
     rollback_ok, rollback_detail = check_blitz_launch(paths, info)
     if rollback_ok:
         logger.error("Rollback verified; Blitz starts normally (%s).", rollback_detail)
@@ -1070,6 +1093,7 @@ def _apply_patches_and_repack(
     npx_path: str,
     unpack_glob: str,
     unpacked: set,
+    exe_path: Optional[Path] = None,
 ) -> None:
     """Apply all patches to a temporary extraction and repack atomically.
 
@@ -1102,6 +1126,14 @@ def _apply_patches_and_repack(
         if cached_changed:
             logger.info("Patched %d cached native module(s)", cached_changed)
 
+        # Blitz 3.0.42 validates blitz_core.node's SHA-256 in JavaScript before
+        # loading it. Refresh the manifest so the patched module stays intact.
+        update_native_hash_manifest(src_dir, paths.blitz_core_node)
+
+        # Newer Electron builds enable embedded ASAR integrity validation and
+        # exit before JavaScript runs if the repacked archive's header differs.
+        patch_integrity_fuse(exe_path if exe_path is not None else _executable_path(paths))
+
         repack_asar(
             src_dir,
             paths.asar,
@@ -1115,6 +1147,7 @@ def _restore_pristine_files(
     paths: BlitzPlatformPaths,
     pristine: Path,
     core_pristine: Optional[Path],
+    exe_path: Optional[Path] = None,
 ) -> None:
     """Put the pristine ASAR and native module back after a failed attempt."""
     logger.error("Restoring pristine app.asar.")
@@ -1125,6 +1158,11 @@ def _restore_pristine_files(
         refreshed = sync_cached_cores(paths.blitz_core_node)
         if refreshed:
             logger.error("Restored %d cached native module(s).", refreshed)
+    try:
+        if restore_integrity_fuse(exe_path if exe_path is not None else _executable_path(paths)):
+            logger.error("Restored Electron ASAR integrity fuse.")
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Could not restore the Electron ASAR integrity fuse: %s", exc)
     _resign_if_macos(paths)
     logger.error("Rollback complete. Blitz will start normally without patches.")
 
@@ -1222,6 +1260,14 @@ def _collect_status(config: BlitzCLIConfig) -> Dict[str, Any]:
         except Exception as exc:  # noqa: BLE001
             orig_state = f"error: {exc}"
 
+    exe_path = blitz_executable(paths)
+    fuse_state: Optional[str] = None
+    if exe_path is not None:
+        try:
+            fuse_state = integrity_fuse_state(exe_path)
+        except Exception as exc:  # noqa: BLE001
+            fuse_state = f"error: {exc}"
+
     backup_mgr = BackupManager(_backup_dir(paths))
     backups = backup_mgr.list_snapshots()
 
@@ -1249,7 +1295,8 @@ def _collect_status(config: BlitzCLIConfig) -> Dict[str, Any]:
             "patched": _asar_has_patch_marker(paths.asar),
             "native": native_state,
             "native_backup": orig_state,
-            "executable": str(blitz_executable(paths)) if blitz_executable(paths) else None,
+            "executable": str(exe_path) if exe_path else None,
+            "asar_integrity_fuse": fuse_state,
         },
         "backups": {
             "directory": str(_backup_dir(paths)),
@@ -1283,6 +1330,7 @@ def _print_status(data: Dict[str, Any]) -> None:
             print("Patches: not applied")
         print(f"Native verifier: {blitz['native'] or 'missing'}")
         print(f"Native backup: {blitz['native_backup'] or 'missing'}")
+        print(f"ASAR integrity fuse: {blitz.get('asar_integrity_fuse') or 'missing'}")
     else:
         print(f"app.asar: missing ({blitz['asar']})")
 
@@ -1666,6 +1714,7 @@ def run_rollback(
     refreshed = sync_cached_cores(paths.blitz_core_node)
     if refreshed:
         logger.info("Refreshed %d cached native module(s).", refreshed)
+    restore_integrity_fuse(_executable_path(paths))
     _resign_if_macos(paths)
     logger.info("Rollback complete. Relaunch Blitz to use the restored files.")
     return 0

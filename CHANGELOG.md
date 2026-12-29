@@ -2,6 +2,16 @@
 
 All notable changes to blitz-unlock are documented in this file.
 
+## [2.8.11] — 2026-12-29
+
+### Fixed
+- Blitz **3.0.42** turns on Electron's embedded ASAR integrity fuse and adds a
+  JavaScript SHA-256 check for `blitz_core.node`. Repacked archives previously
+  exited before JavaScript ran (`code 4294930435`), so the release rolled back
+  to an unpatched Blitz. Patching now disables only that integrity fuse (with
+  a sidecar recorded for rollback) and refreshes `binary-hashes.json` for the
+  patched native module, so all 14 patches apply and Blitz launches.
+
 ## [2.8.10] — 2026-12-29
 
 ### Fixed
